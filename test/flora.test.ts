@@ -1,6 +1,6 @@
 import { Color } from 'three';
 import { expect, it, vi } from 'vitest';
-import { Flora, understorey } from '../src/scene/flora';
+import { Flora, step, understorey } from '../src/scene/flora';
 import { LOOKS, NAMES } from '../src/scene/flora/grow';
 import { dress } from '../src/scene/flora/kinds';
 import { type Region, regionFor } from '../src/shared/region';
@@ -123,17 +123,53 @@ it('keeps palms out of a broad crown in the next block in either order', () => {
 
 it('keeps the rain tree canopy shallow and the low forks open at each distance', () => {
   for (const level of [0, 1, 2] as const) {
-    const body = LOOKS.monkeypod.grow(level), { position, leaf } = body.done().attributes;
-    expect(body.tris).toBeLessThanOrEqual([8500, 1484, 746][level]);
-    let low = Infinity, high = 0, wide = 0;
+    const body = LOOKS.monkeypod.grow(level), g = body.done(), { position, leaf, uv } = g.attributes;
+    expect(body.tris).toBeLessThanOrEqual([24000, 9000, 3000][level]);
+    let low = Infinity, high = 0, wide = 0, shortest = Infinity, longest = 0;
     for (let i = 0; i < position.count; i++) if (!leaf.getW(i)) {
       low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
       wide = Math.max(wide, Math.hypot(position.getX(i), position.getZ(i)));
     }
+    // Recover the length of the uncut square from each edge. Three squares across the page.
+    const index = g.index!;
+    for (let i = 0; i < g.groups[0].count; i++) {
+      const a = index.getX(i), b = index.getX(i % 3 === 2 ? i - 2 : i + 1);
+      const d = Math.hypot(position.getX(a) - position.getX(b), position.getY(a) - position.getY(b), position.getZ(a) - position.getZ(b));
+      const length = d / Math.hypot(3 * (uv.getX(a) - uv.getX(b)), uv.getY(a) - uv.getY(b));
+      shortest = Math.min(shortest, length); longest = Math.max(longest, length);
+    }
+    expect(shortest).toBeGreaterThanOrEqual(0.7);
+    expect(longest).toBeLessThanOrEqual([1.1, 1.4, 1.9][level]);
     expect(low).toBeGreaterThan(7.5);
     expect(high).toBeCloseTo(14, 0);
     expect(wide).toBeCloseTo(11, 0);
     expect((high - low) / (wide * 2)).toBeCloseTo(0.25, 1);
+  }
+});
+
+it('chooses the rain tree by apparent crown width without moving the other steps', () => {
+  const d = new Float32Array(18);
+  d[5] = 1; d[6] = NAMES.indexOf('monkeypod'); d[12] = 16.5;
+  const steps = () => [0, 1, 2].map((k) => Math.round(step(k, d, 0, 1)));
+  expect(steps()).toEqual([70, 141, 198]);
+  d[5] = 0.5;
+  expect(steps()).toEqual([35, 70, 99]);
+  d[6] = NAMES.indexOf('round'); d[12] = 12;
+  expect(steps()).toEqual([25, 53, 84]);
+  d[12] = 44;
+  expect(steps()).toEqual([28, 85, 200]);
+});
+
+it('keeps the geometry and card coordinates of all other looks byte for byte', () => {
+  for (const level of [0, 1, 2] as const) {
+    let h = 2166136261;
+    for (const name of NAMES) if (name !== 'monkeypod') {
+      const g = LOOKS[name].grow(level).done();
+      for (const a of [...Object.values(g.attributes), g.index!]) {
+        for (const byte of new Uint8Array(a.array.buffer)) h = Math.imul(h ^ byte, 16777619) >>> 0;
+      }
+    }
+    expect(h).toBe([2419707492, 2390244727, 3595463616][level]);
   }
 });
 

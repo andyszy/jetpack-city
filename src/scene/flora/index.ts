@@ -8,7 +8,7 @@ import { place } from '../many';
 import { world as shared } from '../materials';
 import { once, small } from '../pack';
 import { Far } from './far';
-import { EVEN, type Level, type LookName, LOOKS, NAMES, palmPage } from './grow';
+import { EVEN, type Level, type LookName, LOOKS, NAMES, pageOf } from './grow';
 import { type Dress, dress } from './kinds';
 import { barkSkin, leafSkin, pictures, shadeOf } from './skin';
 
@@ -21,8 +21,9 @@ const breath = () => new Promise<void>((ok) => setTimeout(ok, 8));
 const stock = once<Stock>(async () => {
   const p = await pictures(), shapes: THREE.BufferGeometry[][] = [];
   for (const n of NAMES) { const l: THREE.BufferGeometry[] = []; for (const level of [0, 1, 2] as Level[]) { l.push(LOOKS[n].grow(level).done()); await breath(); } shapes.push(l); }
-  const leaves = leafSkin(p), palms = leafSkin(p.palms), shade = shadeOf(p), palmShade = shadeOf(p.palms);
-  return { shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [palmPage(n) ? palms : leaves, barkSkin(p, LOOKS[n])]), shade: NAMES.map((n) => palmPage(n) ? palmShade : shade), ready: false };
+  const skin = (page: typeof p.leaves) => ({ leaves: leafSkin(page), shade: shadeOf(page) });
+  const pages = { leaves: skin(p.leaves), palms: skin(p.palms), monkeypod: skin(p.monkeypod) };
+  return { shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [pages[pageOf(n)].leaves, barkSkin(p, LOOKS[n])]), shade: NAMES.map((n) => pages[pageOf(n)].shade), ready: false };
 }, plan.trees);
 
 /** The same shape for many plants. Only what is new goes to the graphics card. */
@@ -109,6 +110,12 @@ export function understorey(blocks: Float32Array[]) {
 }
 /** From so many times its size on a plant is drawn with fewer leaves, with a few large cards, as a picture; but never closer or farther than so many metres. */
 export const STEPS = [[7, 2.1, 28], [15, 4.4, 85], [30, 7, 200]] as const;
+export function step(k: number, d: Float32Array, i: number, detail: number) {
+  const look = LOOKS[NAMES[d[i + 6]]];
+  if (look.steps) return look.steps[k] * 2 * look.wide * d[i + 5];
+  const [near, scale, far] = STEPS[k];
+  return Math.min(far, Math.max(near, scale * d[i + 12])) * detail;
+}
 const WALK = 12, AFAR = 420;
 /** For each look: how bright the leaves of each version are, how much sun comes through them, and how much of its shadow is there. */
 export const SAME = NAMES.map((n) => { const e = EVEN[n] ?? []; return { bright: [1, e[0] ?? 1, e[1] ?? 1, e[2] ?? 1], thin: [1, e[3] ?? 1, e[4] ?? 1, e[5] ?? 1], shadow: [1, e[6] ?? 1, 0, e[7] ?? 1] }; });
@@ -192,7 +199,7 @@ export class Flora {
         const flat = Math.hypot(d[i] - p.x, d[i + 2] - p.z), size = d[i + 12];
         if (flat > reach || (away >= AFAR && flat >= AFAR && (d[i + 11] * 61) % 1 >= share)) continue;
         const dist = Math.hypot(flat, d[i + 1] + size * 0.5 - p.y);
-        if (dist > this.step(2, size) * 1.08 + walk) { if (!cards.full && dist < (LOOKS[NAMES[d[i + 6]]].end ?? 1e9) + walk) cards.add(d, i, 2, d[i + 6], 3); }
+        if (dist > step(2, d, i, this.detail) * 1.08 + walk) { if (!cards.full && dist < (LOOKS[NAMES[d[i + 6]]].end ?? 1e9) + walk) cards.add(d, i, 2, d[i + 6], 3); }
         else { this.lists[this.some] = d; this.spots[this.some++] = i; }
         // Which shadow maps does its shadow reach? They lie across the light. The rider moves on before this is worked out again, and the maps lie a little ahead.
         if (flat > 420 || (garden && flat > 60)) continue;
@@ -207,7 +214,7 @@ export class Flora {
     dark.n = 0;
     for (let k = 0; k < 3; k++) {
       throwers[k].forEach((i, j) => {
-        const d = from[k][j], l = casters[d[i + 6]], away = Math.hypot(d[i] - p.x, d[i + 2] - p.z), near = this.step(1, d[i + 12]);
+        const d = from[k][j], l = casters[d[i + 6]], away = Math.hypot(d[i] - p.x, d[i + 2] - p.z), near = step(1, d, i, this.detail);
         // Single leaves only where the finest map shows them. In the middle one a card will do from a little farther on.
         const h = k < 1 ? l[away < near * 0.65 && !l[0].full ? 0 : 1] : k < 2 && away < near * 1.2 ? l[1] : null;
         if (h && !h.full) { h.add(d, i, h === l[0] ? 1 : SAME[d[i + 6]].shadow[1], 0); cards_.push([d, i]); if (h === l[0]) leafy.push([d, i]); } else if (k < 2) { if (!dark.full) dark.add(d, i, SAME[d[i + 6]].shadow[3], d[i + 6]); } else cards_.push([d, i]);
@@ -226,8 +233,6 @@ export class Flora {
     const most = small() ? 900 : 2600, want = Math.min(small() ? 0.6 : 1, Math.max(0.3, this.detail * Math.sqrt(most / Math.max(1, this.some))));
     this.detail += Math.max(-0.04, Math.min(0.04, want - this.detail));
   }
-  private step(k: number, size: number) { return Math.min(STEPS[k][2], Math.max(STEPS[k][0], STEPS[k][1] * size)) * this.detail; }
-
   /** Once for each picture: picks the version of every plant nearby. Those behind you are left out. */
   frame(r: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, dt: number) {
     const s = this.s;
@@ -254,7 +259,7 @@ export class Flora {
       // The version changes in half a second, so that nothing stays half changed when you stop. What was out of sight changes at once, and nothing goes to and fro at the same place.
       const fresh = d[i + 16] !== this.now - 1, have = d[i + 13];
       let v = 0;
-      for (; v < 3; v++) if (dist < this.step(v, size) * (fresh ? 1 : have <= v ? 1.05 : 0.95)) break;
+      for (; v < 3; v++) if (dist < step(v, d, i, this.detail) * (fresh ? 1 : have <= v ? 1.05 : 0.95)) break;
       d[i + 16] = this.now;
       if (fresh) { d[i + 13] = v; d[i + 15] = 0; }
       else if (d[i + 15] > 0) { d[i + 15] += dt * 2; if (d[i + 15] >= 1) { d[i + 13] = d[i + 14]; d[i + 15] = 0; } }

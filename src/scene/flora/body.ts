@@ -10,8 +10,15 @@ export const CARD = {
   bigA: at(1024, 0, 512, 512), bigB: at(1536, 0, 512, 512), lobedA: at(1024, 512, 512, 512), lobedB: at(1536, 512, 512, 512), ovalA: at(1024, 1024, 512, 512), ovalB: at(1536, 1024, 512, 512),
   glossy: at(1024, 1536, 512, 512), frondA: at(1536, 1536, 512, 128), frondB: at(1536, 1664, 512, 128), fern: at(1536, 1792, 512, 256),
   // On their own page: tools/plants/palms.mjs.
-  feather: palm(0, 0, 1024, 256), stiff: palm(0, 256, 1024, 256), fan: palm(0, 512, 512, 512), dry: palm(512, 512, 512, 512), compound: palm(0, 1024, 320, 320),
+  feather: palm(0, 0, 1024, 256), stiff: palm(0, 256, 1024, 256), fan: palm(0, 512, 512, 512), dry: palm(512, 512, 512, 512),
   mango: palm(336, 1024, 320, 320), flush: palm(672, 1024, 224, 224), inside: palm(936, 1024, 80, 96),
+  // Seven corners around each monkeypod spray, in its own 512 px square.
+  monkeypod: [
+    [[0, 0.5], [0.28, 0.08], [0.18, 0.91], [0.84, 0.20], [0.74, 0.98], [0.97, 0.49], [0.97, 0.60]],
+    [[0, 0.5], [0.31, 0.07], [0.21, 0.86], [0.88, 0.21], [0.52, 0.94], [0.95, 0.47], [0.95, 0.73]],
+    [[0, 0.5], [0.20, 0.03], [0.17, 0.88], [0.89, 0.16], [0.57, 0.95], [0.98, 0.44], [0.98, 0.69]],
+  ],
+  podFar: [[0, 0.5], [0.19, 0.04], [0.17, 0.91], [0.88, 0.12], [0.92, 0.98], [0.99, 0.5]],
 };
 /** The kinds of bark on the other picture. 0 is a leaf. */
 export const BARK = { fir: 1, cedar: 2, rough: 3, smooth: 4, green: 5 };

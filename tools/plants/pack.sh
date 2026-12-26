@@ -8,7 +8,7 @@ mkdir -p "$out" "$2"
 node "$here/cards.mjs" "$1" "$2"
 node "$here/palms.mjs" "$2"
 node "$here/bark.mjs" "$1/surfaces" "$2"
-for page in cards palms; do
+for page in cards palms monkeypod; do
   cwebp -quiet -m 6 -q 72 -alpha_q 60 -exact "$2/$page-c.png" -o "$out/$page-c.webp"
   cwebp -quiet -m 6 -q 70 -noalpha "$2/$page-n.png" -o "$out/$page-n.webp"
 done
