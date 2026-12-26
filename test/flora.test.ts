@@ -4,8 +4,10 @@ import { Flora, step, understorey } from '../src/scene/flora';
 import { EVEN, LOOKS, type LookName, NAMES, pageOf } from '../src/scene/flora/grow';
 import { dress } from '../src/scene/flora/kinds';
 import { type Region, regionFor } from '../src/shared/region';
+import { speciesOf } from '../src/shared/species';
 import { TREE } from '../src/shared/types';
 import { Ground, LAWN, Mask, WOOD } from '../src/worker/geom';
+import { kindOf } from '../src/worker/grove';
 import { plant } from '../src/worker/streets';
 
 const honolulu = regionFor(21.31, -157.85, 'us'), singapore = regionFor(1.29, 103.85, 'sg'), miami = regionFor(25.8, -80.2, 'us'), dubai = regionFor(25.2, 55.27, 'ae');
@@ -136,6 +138,15 @@ it('keeps the banyan crown on short, well-lit sprays at each distance', () => {
   }
 });
 
+it('never makes a surveyed tree yield to one the game thought up', () => {
+  const flora = Object.assign(Object.create(Flora.prototype), { region: honolulu, coats: new WeakMap(), rows: new WeakMap() }), names = ['broadleaf', 'monkeypod'];
+  const row = (x: number, form: number, h: number, r: number) => flora.coat(Float32Array.of(x, 0, 0, 2, 0, 0.2, form, h, r, 0), 10, false, names) as Float32Array;
+  const real = row(0, 1, 9, 6), near = row(5, 1, 9, 6), guess = new Float32Array(18);
+  guess.set([8, 0, 0, 0, 1, 1, NAMES.indexOf('mango'), 0, 0, 0, 0, 0.5, 15]);
+  understorey([guess, near, real]);
+  expect([real, near, guess].map((d) => NAMES[d[6]])).toEqual(['monkeypod', 'monkeypod', 'slip']);
+});
+
 it('keeps palms out of a broad crown in the next block in either order', () => {
   const block = (name: keyof typeof LOOKS, x: number) => {
     const a = new Float32Array(18);
@@ -254,6 +265,21 @@ it('replaces all three simple palms with local crowns', () => {
   for (const [r, kind, name] of [[honolulu, TREE.coco, 'coconut'], [singapore, TREE.palm, 'royal'], [miami, TREE.palm, 'royal'], [dubai, TREE.palm, 'date'], [regionFor(41.9, 12.5, 'it'), TREE.palm, 'date'], [regionFor(34.05, -118.3, 'us'), TREE.fan, 'fan']] as const) {
     expect(Flora.prototype.covers(kind)).toBe(true);
     expect(tree(r, 0, 1, 0, kind).name).toBe(name);
+  }
+});
+
+it('dresses the surveyed palms, flowering crowns and slender evergreens of Honolulu', () => {
+  const mask = new Mask(120, 128);
+  for (const [species, look, kind] of [
+    ['coconut', 'coconut', TREE.coco], ['feather palm', 'royal', TREE.palm], ['fan palm', 'fan', TREE.fan],
+    ['monkeypod', 'monkeypod'], ['mango', 'mango'], ['banyan', 'ficus'], ['tropical evergreen', 'round'],
+    ['ironwood', 'airy'], ['cook pine', 'upright'], ['shower tree', 'cherry'], ['poinciana', 'monkeypod'], ['pink tecoma', 'round'], ['white tecoma', 'cherry'],
+  ] as const) for (const h of [6, 20]) {
+    const r = h * (species === 'cook pine' ? .14 : species === 'ironwood' ? .24 : .5);
+    const k = kindOf({ s: speciesOf(species), h, r, x: 50, z: 50, known: true, pit: false, trunk: .3 }, mask);
+    expect(k).toBe(kind ?? TREE.leaf);
+    expect(Flora.prototype.covers(k, true)).toBe(true);
+    expect(tree(honolulu, 0, 1, 0, k, species, h, r).name).toBe(look);
   }
 });
 

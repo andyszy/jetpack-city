@@ -19,6 +19,8 @@ import type { Look } from './grow';
 
 /** Brightness that the leaves on the cards have on average: see plain() in tools/plants/cards.mjs. */
 const MEAN = 0.3;
+/** Green boughs between the flowers, in linear light. */
+export const FOLIAGE = [.045, .09, .032];
 /** Barks on their picture, and moss as the last one. */
 const BARKS = 5;
 
@@ -109,6 +111,9 @@ export function leafSkin(p: Page): THREE.MeshLambertMaterial {
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uTime: shared.time, uWas: shared.was, ...back, uCards: { value: p.cards }, uSlopes: { value: p.slopes }, uCut: { value: p.cut }, uCome: shared.come, uSnow: shared.snow, uClear: shared.clear });
     vertex(s);
+    // Each bunch shares a beat (leaf.z). A different share of each tree is in flower.
+    s.vertexShader = s.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
+      if (own.y < 0. && fract(leaf.z * 7.31 + own.z) >= -own.y) vColor.rgb = vec3(${FOLIAGE.join(',')});`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec4 vLeaf; varying vec3 vOwn; varying vec2 vCard; uniform sampler2D uCards, uSlopes; uniform float uClear; float vShade; vec3 bent_;${TONE}${COVER}`)
       .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${SWAP}${AGAINST}`)
@@ -142,7 +147,7 @@ export function barkSkin(p: Pictures, look: Look): THREE.MeshLambertMaterial {
   { float k = floor(vLeaf.w * 8. + .5) - 1.; vec3 at = vec3(k == 1. ? vCard * vec2(1., .5) : vCard, k), c = texture(uBark, at).rgb, n = texture(uBark, at + vec3(0., 0., ${BARKS}.)).rgb;
     // Moss grows out of the grooves, on what faces up or north.
     vec3 turn = (vec4(normalize(vNormal), 0.) * viewMatrix).xyz;
-    float moss = vOwn.y * smoothstep(.35, .75, vOwn.y * .5 + turn.y * .55 - turn.z * .16 + (texture(uBark, vec3(vCard * .37, ${BARKS - 1}.)).g - .35) * 1.1 - n.b * .18 + .12);
+    float moss = max(0., vOwn.y) * smoothstep(.35, .75, vOwn.y * .5 + turn.y * .55 - turn.z * .16 + (texture(uBark, vec3(vCard * .37, ${BARKS - 1}.)).g - .35) * 1.1 - n.b * .18 + .12);
     vec3 green = texture(uBark, vec3(vCard * 1.6, ${BARKS - 1}.)).rgb, own_ = wood_(c, k) * uWood;
     if (uPeel.a > 0.) own_ = mix(own_, uPeel.rgb * (.7 + .6 * c.g), uPeel.a * smoothstep(.405, .455, textureLod(uBark, vec3(vCard * vec2(1., .9), ${BARKS - 1}.), ${(Math.log2(small() ? 16 : 32) - 0.6).toFixed(1)}).g)); // patches as large as a hand
     c = mix(own_, pow(green, vec3(2.2)) * vec3(.62, .55, .5), moss); // from what a screen shows to light

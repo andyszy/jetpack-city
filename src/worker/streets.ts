@@ -895,7 +895,7 @@ export function namePosts(out: Props, plan: Plan, g: Ground, mask: Mask, region:
 
 type Paved = ((x: number, z: number) => boolean) | null;
 /** Keeps trunks apart by as much as their crowns need. */
-class Spread {
+export class Spread {
   private cells = new Map<number, number[]>();
   constructor(private step = 8) {}
   free(x: number, z: number, r: number): boolean {

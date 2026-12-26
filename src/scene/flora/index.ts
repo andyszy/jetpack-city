@@ -10,7 +10,7 @@ import { once, small } from '../pack';
 import { Far } from './far';
 import { EVEN, type Level, type LookName, LOOKS, NAMES, pageOf } from './grow';
 import { type Dress, dress } from './kinds';
-import { barkSkin, leafSkin, pictures, shadeOf } from './skin';
+import { barkSkin, FOLIAGE, leafSkin, pictures, shadeOf } from './skin';
 
 // Plants made of scanned leaves, needles and bark. They come after the first ride has begun and take the place of the simple trees in trees.ts.
 // Each has four versions: every leaf, half of them, a few large cards, and a picture of itself.
@@ -49,6 +49,8 @@ class Herd {
     const same = SAME[d[i + 6]], even = same.bright[version], o = this.n * 3, q = this.n++ * 4, c = this.mesh.instanceColor!.array as Float32Array, w = this.own.array as Float32Array;
     place(this.mesh.instanceMatrix.array as Float32Array, this.n - 1, d[i], d[i + 1], d[i + 2], d[i + 3], 0, d[i + 5], 0, d[i + 4] / d[i + 5]);
     c[o] = d[i + 7] * even; c[o + 1] = d[i + 8] * even; c[o + 2] = d[i + 9] * even; w[q] = swap; w[q + 1] = second; w[q + 2] = d[i + 11] * 0.99 + Math.round((1 - same.thin[version]) * 32); w[q + 3] = d[i + 17];
+    // The distant picture has no separate boughs. Give it their average colour.
+    if (version === 3 && d[i + 10] < 0) for (let j = 0; j < 3; j++) c[o + j] += (FOLIAGE[j] * even - c[o + j]) * (1 + d[i + 10]);
   }
   done() {
     this.mesh.visible = this.n > 0;
@@ -58,11 +60,15 @@ class Herd {
   close() { this.mesh.geometry.dispose(); this.mesh.dispose(); }
 }
 
-/** Numbers of a dressed plant: x, y, z, turn, how much higher and wider than its model, which look, red, green, blue, moss, a number of its own, and its size in metres. Then what frame() remembers:
+/** Numbers of a dressed plant: x, y, z, turn, how much higher and wider than its model, which look, red, green, blue, moss (negative: share in flower), a number of its own, and its size in metres. Then what frame() remembers:
  * the version you see, the one that takes its place, how far that has come (0 none), and in which picture it was last seen. Last how much thicker its trunk is than that of the model. */
 const N = 18;
 const mango = NAMES.indexOf('mango'), ficus = NAMES.indexOf('ficus'), rain = NAMES.indexOf('monkeypod'), slip = NAMES.indexOf('slip');
+/** Names that say little about the tree. */
+const VAGUE = new Set(['palm', 'broadleaf', 'conifer']);
 const replaced = new WeakMap<Float32Array, Map<number, Float32Array>>();
+/** Which plants of a block really stand there and are of a known species. They make no room for the ones the game thought up. */
+const surveyed = new WeakMap<Float32Array, Set<number>>();
 
 /** Two broad crowns whose trunks are nearer than this share of their radii together have no room for each other. The one nearer its full width stays, whatever its kind, and the other is a young tree below it. */
 export const ROOM = 0.62;
@@ -84,13 +90,13 @@ export function understorey(blocks: Float32Array[]) {
     d[i + 6] = slip; d[i + 4] = d[i + 5] = 0.5 + 0.22 * d[i + 11]; d[i + 12] = d[i + 4] * LOOKS.slip.high; d[i + 17] = 0;
     d[i + 15] = d[i + 16] = 0;
   };
-  const broad: [d: Float32Array, i: number, r: number][] = [];
+  const broad: [d: Float32Array, i: number, r: number, real: boolean][] = [];
   for (const d of blocks) for (let i = 0; i < d.length; i += N) {
     const k = d[i + 6];
-    if (k === rain || k === mango || k === ficus) broad.push([d, i, d[i + 5] * LOOKS[NAMES[k]].wide]);
+    if (k === rain || k === mango || k === ficus) broad.push([d, i, d[i + 5] * LOOKS[NAMES[k]].wide, !!surveyed.get(d)?.has(i)]);
   }
   // Then by place, so that the same trees stay whichever tile arrives first.
-  broad.sort(([a, i], [b, j]) => b[j + 5] - a[i + 5] || a[i] - b[j] || a[i + 2] - b[j + 2]);
+  broad.sort(([a, i, , real], [b, j, , too]) => +too - +real || b[j + 5] - a[i + 5] || a[i] - b[j] || a[i + 2] - b[j + 2]);
   const crowded = (x: number, z: number, r: number) => {
     for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) {
       const c = crowns.get(key(x + a, z + b));
@@ -98,9 +104,9 @@ export function understorey(blocks: Float32Array[]) {
     }
     return false;
   };
-  for (const [d, i, r] of broad) {
+  for (const [d, i, r, real] of broad) {
     const x = d[i], z = d[i + 2], id = key(x, z), list = crowns.get(id);
-    if (crowded(x, z, r)) young(d, i);
+    if (!real && crowded(x, z, r)) young(d, i);
     else if (list) list.push(x, z, r); else crowns.set(id, [x, z, r]);
   }
   if (!crowns.size) return;
@@ -118,7 +124,7 @@ export function understorey(blocks: Float32Array[]) {
   };
   for (const d of blocks) for (let i = 0; i < d.length; i += N) {
     const name = NAMES[d[i + 6]];
-    if (!LOOKS[name].palm || d[i + 1] + 0.06 >= 1500) continue;
+    if (!LOOKS[name].palm || d[i + 1] + 0.06 >= 1500 || surveyed.get(d)?.has(i)) continue;
     const x = d[i], z = d[i + 2], lean = PALMS[TREE.coco].lean * d[i + 5];
     const shade = inside(x, z, true);
     if (shade < 0 || (!shade && (name !== 'coconut' || !inside(x + lean * Math.cos(d[i + 3]), z + lean * Math.sin(d[i + 3]), false)))) continue;
@@ -176,7 +182,7 @@ export class Flora {
     const have = this.coats.get(a);
     if (have) return have;
     const out = new Float32Array((a.length / wide) * N), d: Dress = { look: 0, high: 0, wide: 0, tint: new THREE.Color(), moss: 0 }, rows = new Int32Array(garden ? 0 : a.length / wide).fill(-1);
-    let o = 0;
+    let o = 0, known: Set<number> | undefined;
     for (let i = 0; i < a.length; i += wide) {
       const x = a[i], z = a[i + 2]; let turn = a[i + 5];
       if (garden) {
@@ -192,12 +198,14 @@ export class Flora {
         if (part < 0.995) { d.high *= part; d.wide *= part; }
       }
       const l = LOOKS[NAMES[d.look]], own = !garden && wide > 6 && a[i + 6] >= 0 && a[i + 9] > 0 && l.girth ? a[i + 9] / 2 / Math.sqrt(l.stems!) / (d.wide / l.wide) : 0;
+      if (!garden && wide > 6 && a[i + 6] >= 0 && !VAGUE.has(species?.[a[i + 6]] ?? 'palm')) (known ??= new Set()).add(o);
       // Within reason: boughs and roots are made for the trunk of the model.
       const thicker = own ? Math.min(1.7, Math.max(0.6, own / l.girth!)) * l.girth! - l.girth! : 0;
       if (!garden) rows[i / wide] = o;
-      out.set([x, a[i + 1] - (garden ? 0 : 0.06), z, turn, d.high / l.high, d.wide / l.wide, d.look, d.tint.r, d.tint.g, d.tint.b, d.moss, (Math.abs(x * 3.17 + z * 5.71) + turn) % 1, Math.max(d.high, d.wide * 1.5), 0, 0, 0, 0, thicker], o); o += N;
+      out.set([x, a[i + 1] - (garden ? 0 : 0.06), z, turn, d.high / l.high, d.wide / l.wide, d.look, d.tint.r, d.tint.g, d.tint.b, d.bloom ? -d.bloom : d.moss, (Math.abs(x * 3.17 + z * 5.71) + turn) % 1, Math.max(d.high, d.wide * 1.5), 0, 0, 0, 0, thicker], o); o += N;
     }
     const cut = out.slice(0, o);
+    if (known) surveyed.set(cut, known);
     this.coats.set(a, cut); this.rows.set(a, rows);
     return cut;
   }

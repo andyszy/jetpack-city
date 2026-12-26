@@ -47,7 +47,7 @@ import type { Overture } from './overture';
 import { aged, C, HARD, OPEN_GRASS, OTHER, RESIDENTIAL, soilOf, SQUARE, townAt, WILD } from './soil';
 import { kerryView } from './grove';
 import { type Bare, grow, later } from './late';
-import { habitsNear, serviceDrives, type Survey } from './survey';
+import { coverage, habitsNear, serviceDrives, type Survey } from './survey';
 import { canopy, FIELDS, TREES, woodFloor, woodsOf } from './woods';
 import { clearCliffs, cutShore, isWater, type Lake, lakeOf, levelAt, pierSides, quays, terrainOf, washes, waterOf } from './terrain';
 import { planBridges } from './levels';
@@ -89,7 +89,9 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
   const around = lod < 2 ? Array.from({ length: 9 }, (_, q) => q === 4 ? center : soon(8 | (16 << q), site.tiles.get(14, tx + q % 3 - 1, ty + Math.floor(q / 3) - 1))) : [];
   const laned = lod < 2 ? center.then((t) => roadsNear(t, tx, ty, size)).catch(() => null) : null;
   // Where every tree has been surveyed none is made up, not even while the list of them is still on its way.
-  const listing = lod < 2 ? soon(LATE, site.survey.has('trees', tx, ty)) : null, grown = lod < 2 ? soon(LATE, site.survey.get('trees', tx, ty)) : null;
+  // A partial list must replace some guesses and their collision posts. Rebuild the square rather than planting twice.
+  const partial = lod < 2 && coverage(tx, ty, 'survey')?.partial;
+  const listing = lod < 2 && !partial ? soon(LATE, site.survey.has('trees', tx, ty)) : null, grown = lod < 2 ? soon(partial ? SURVEY : LATE, site.survey.get('trees', tx, ty)) : null;
   const kit = site.plain?.length ? await import('./local') : null, streetsHere = near && kit?.localStreets(origin, x0, z0, size, site.plain!);
   const local = streetsHere ? soon(SURVEY, streetsHere, performance.now() + 8000) : null;
   const roofs = lod < 2 ? soon(BOOK, site.survey.get('heights', tx, ty)) : null;
@@ -210,7 +212,7 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
       }
     }
   });
-  const [seen, fallow] = await coverMap ?? [], listed = await listing !== false, known = await grown;
+  const [seen, fallow] = await coverMap ?? [], listed = !partial && await listing !== false, known = await grown;
   let forms: number[] = [];
   for (const rings of fallow ?? []) soil.fill(rings, WILD);
   if (!listed) for (const rings of seen ?? []) mask.fill(rings, WOOD);
@@ -263,7 +265,7 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
   const walk = new Surf(), curb = new Surf(), road = new Surf(), mark = new Surf();
   const roof = new Surf(), bits: number[] = [], trim = new Trim(roof, bits), piers: number[][][] = [];
   const plazas: number[][][] = [];
-  const plaza = (poly: number[][], pier: boolean) => { if (pier) { const float = afloat(poly[0][0] / k + tx * EXT, poly[0][1] / k + ty * EXT, k) > 0.9; spread(walk, poly, float ? 0xa3a399 : 0x8b7a66, float ? STAND : PLAIN, 0.05, false); if (!float) piers.push(poly); } else { sheets.push({ rings: poly, rgb: SLAB_GREY, kind: SLABS, park: false }); soil.fill(poly, SQUARE); if (listed) plazas.push(poly); else mask.fill(poly, WOOD, true); } mask.fill(poly, ROAD); };
+  const plaza = (poly: number[][], pier: boolean) => { if (pier) { const float = afloat(poly[0][0] / k + tx * EXT, poly[0][1] / k + ty * EXT, k) > 0.9; spread(walk, poly, float ? 0xa3a399 : 0x8b7a66, float ? STAND : PLAIN, 0.05, false); if (!float) piers.push(poly); } else { sheets.push({ rings: poly, rgb: SLAB_GREY, kind: SLABS, park: false }); soil.fill(poly, SQUARE); if (listed || known) plazas.push(poly); if (!listed) mask.fill(poly, WOOD, true); } mask.fill(poly, ROAD); };
   each(layers, 'transportation', (q, geo, s, type) => {
     if (type !== 3 || q.brunnel === 'tunnel' || (q.class !== 'pier' && q.class !== 'path') || (q.subclass === 'platform' && Number(q.layer ?? 0) > 0)) return;
     for (const rings of polygons(geo, size / s)) if (!locks?.has(rings[0])) { plaza(rings, q.class === 'pier'); map?.area(rings, '#e3ded2'); }
@@ -304,7 +306,7 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
   if (locks) bridges = locks.bridges(bridges, k);
   if (cut) bridges = cut.levelBridge(bridges, tx, ty, k, below);
   if (highways) highways.lower(bridges, g, (x, z, under) => !highways.free(x, z) || (!under && occupied(x, z)));
-  if (near && !listed) blanket = woodFloor(g, mask, region.alpine ? 2 : 4);
+  if (near && !listed && !known) blanket = woodFloor(g, mask, region.alpine ? 2 : 4);
   for (const l of lines) fitWidth(l, mask);
   if (near && ['us', 'ca', 'au', 'nz'].includes(region.cc)) onlyGrass(lines, mask);
   kit?.noWalk(lines, site.plain!.map(([a, b, c, d]) => [a - x0, b - z0, c - x0, d - z0]));
@@ -500,7 +502,7 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
   for (let i = 0; i < poles.length; i += 5) props.posts.push(poles[i], poles[i + 2], 0.17, 9);
   if (near) outside(lines, doors, walls, g, mask, region, free.length ? (x, z) => keptOpen(x, z) || onRoad(x, z) : onRoad, props, x0, z0, seed);
   // Reserve the spots that must stay clear even when the survey comes late.
-  const avoid = near && listed ? new Near() : undefined;
+  const avoid = near && (listed || known) ? new Near() : undefined;
   const growsNot = free.length ? (x: number, z: number) => keptOpen(x, z) || !!paved?.(x, z) : paved;
   let plots: number[] = [], fences: number[] = [], planted = 0, flights: Flights = { ways: [], solid: [] };
   const hung: number[] = [], strew: Strew = (x, z, turn, big, kind, own, sink = 0) => { if (x >= 0 && z >= 0 && x < size && z < size) hung.push(x + x0, g.height(x, z) - 0.02 - sink, z + z0, turn, 0, big, kind, own); };
@@ -530,7 +532,7 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
     if (!listed) plant(g, mask, region, props.trees, x0, z0, seed, photo, paved, use, fences);
     if (!listed) for (let i = from; i < props.trees.length; i += 6) props.posts.push(props.trees[i], props.trees[i + 2], trunkOf(props.trees[i + 4], props.trees[i + 3]), 9);
     undergrowth(props.trees, from, g, mask, region, x0, z0, seed, photo && !listed ? (x, z) => photo.wooded(x, z, 9) > 0.55 : inWood(mask), growsNot, plots);
-    if (!listed && measured?.length) kit!.plantLocal(measured, g, mask, props, forms, x0, z0);
+    if (!listed && !known && measured?.length) kit!.plantLocal(measured, g, mask, props, forms, x0, z0);
   }
   const over: typeof spans.over = risen.length ? (x, z, pad) => Math.min(spans.over(x, z, pad), ...risen.map((t) => t.over(x, z, pad))) : spans.over;
   if (bridges.length || risen.length) clearBelow(over, { ...props, forms }, x0, z0);
@@ -667,7 +669,7 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
   for (let i = 0; i < props.cars.length; i += 7) parkedLines(region.cc, props.cars, i, solid, solid.length, x0, z0);
 
   if (near) parkLamps(lines, props, x0, z0, region.left, { parks, campus, dark, risen, away, g, mask, posts, solid, occupied, under, playing: closed, avoid });
-  else if (!listed) blanket = canopy(g, mask, region, tx, ty);
+  else if (!listed && !known) blanket = canopy(g, mask, region, tx, ty);
 
   for (const l of lines) if (l.rank !== RAIL && !l.steps) {
     for (const p of clipLine(l.p, 0, 0, size, size)) { const pts = lifted(p, g, x0, z0); roads.push({ pts, rank: l.rank, half: l.half, walk: l.walk, verge: l.verge, oneway: l.oneway, bridge: false, stone: l.stone, dirt: l.dirt, pass: l.pass, lanes: l.lay && laid(l.p, l.lay, pts, x0, z0), ...l.gravel && { gravel: l.gravel } }); }
@@ -718,7 +720,7 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
     const bare: Bare = { tx, ty, lod, locks, cut, x0, z0, size, seed, region, mask, g: hills, open: fields.concat(plazas), houses, planted, onRoad, playing: closed, paved: growsNot, fronts: near ? site.frontages?.flatMap(({ wall }) => wall ? [wall.map((v, i) => v - (i % 2 ? z0 : x0))] : []) : undefined, avoid, over: bridges.length || risen.length ? over : null, lift: risen.length ? (list, n) => { for (const t of risen) t.lift(list, n, x0, z0); } : undefined };
     if (measured?.some(m => m.grove)) bare.local = (out, forms) => kit!.plantLocal(measured, g, mask, out, forms, x0, z0);
     if (known) {
-      const add = grow(known, bare, walk);
+      const add = grow(known, bare, walk, partial ? props : undefined);
       blanket = add.woods; props.trees = add.trees; forms = add.forms;
       for (const v of add.posts) props.posts.push(v);
       for (const v of add.yard) plots.push(v);

@@ -5,7 +5,7 @@ import { PALMS, TREE } from '../../shared/types';
 import { type LookName, LOOKS, NAMES } from './grow';
 
 /** What one plant looks like: which of LOOKS, how high and wide in metres, and its colour. */
-export interface Dress { look: number; high: number; wide: number; tint: THREE.Color; moss: number }
+export interface Dress { look: number; high: number; wide: number; tint: THREE.Color; moss: number; bloom?: number }
 const no = Object.fromEntries(NAMES.map((n, i) => [n, i])) as Record<LookName, number>;
 const colours = (l?: number[]) => l?.map((c) => new THREE.Color(c));
 const GREEN = NAMES.map((n) => colours(LOOKS[n].tint)!), TURNED = NAMES.map((n) => colours(LOOKS[n].turned));
@@ -14,6 +14,7 @@ const GREEN = NAMES.map((n) => colours(LOOKS[n].tint)!), TURNED = NAMES.map((n) 
  * How each surveyed species is drawn: the names are those of src/shared/species.ts. From small to large, each up to a height. The second list has colours of its own, summer and then autumn.
  */
 type Way = [LookName, upTo?: number][];
+const ROYAL = [0x304b24, 0x364e25, 0x2b4521];
 const WAYS: Record<string, Way | [Way, number[], number[]?]> = {
   'douglas fir': [['youngFir', 15], ['slimFir', 25], ['tallFir', 35], ['oldFir']], conifer: [['youngFir', 13], ['cedar', 20], ['tallFir', 34], ['oldFir']], 'red cedar': [['cedar']], hemlock: [['hemlock']],
   pine: [['pine']], spruce: [[['youngFir', 18], ['slimFir']], [0x2c3b2f, 0x324236]], cedar: [[['cedar']], [0x34432f, 0x3a4a35]], cypress: [[['spire', 9], ['lawnCedar']], [0x2f3f22, 0x36472a]],
@@ -21,6 +22,13 @@ const WAYS: Record<string, Way | [Way, number[], number[]?]> = {
   plane: [['plane']], cherry: [['cherry']], 'small blossom': [['cherry']], pear: [['upright']], oak: [['round', 12], ['bigleaf']], elm: [['round']], birch: [['airy']], ash: [['round']], linden: [['round']], hornbeam: [['upright']],
   sweetgum: [[['sweetgum']], [0x3e5422, 0x384d1f], [0x66342c, 0x7a3e29, 0x8a562c, 0x5a3334]], ginkgo: [[['airy']], [0x4b612c], [0xa88426, 0x9e7b22]], poplar: [['upright']], alder: [[['airy']], [0x3a5023, 0x415828], [0x465726, 0x525c28]],
   holly: [[['madrona', 99]], [0x22361b, 0x273c1f]], madrona: [['madrona']], willow: [[['airy']], [0x50632f, 0x586b35]], chestnut: [['bigleaf']], shrub: [[['shrub', 3], ['cherry']], [0x2e4321, 0x344a25, 0x283b1f]],
+  coconut: [['coconut']], 'feather palm': [[['royal']], ROYAL], 'fan palm': [['fan']],
+  monkeypod: [['monkeypod']], mango: [['mango']], banyan: [['ficus']], 'tropical evergreen': [[['round']], [0x344c20, 0x29451e, 0x3a5526]],
+  ironwood: [[['airy']], [0x3e5140, 0x43593e, 0x384c39]], 'cook pine': [[['upright']], [0x263f28, 0x2d482b]],
+  'shower tree': [[['cherry']], [0xb8a82a, 0xc4b87e, 0xc08a86, 0xb3a53a]],
+  poinciana: [[['monkeypod']], [0xb02410, 0x9e1c12, 0xb8300f]],
+  'pink tecoma': [[['round']], [0xb76469, 0xa3545c, 0xc7847b]],
+  'white tecoma': [[['cherry']], [0xc2c2ae, 0xb6b8a2, 0xcac8b4]],
 };
 /** Broad trees with so slim a crown are young ones: up to which height, and its radius as a share of that. LOBED: species that have leaves with lobes. */
 const YOUNG = [8.2, 0.33] as const, LOBED = new Set(['maple', 'red maple', 'bigleaf maple', 'plane', 'sweetgum', 'oak', 'broadleaf']);
@@ -28,7 +36,7 @@ const LEAFY = new Set<LookName>(['maple', 'plane', 'round', 'upright', 'airy', '
 /** What stands by itself, not in a wood, keeps its lower boughs. */
 const ALONE: Partial<Record<LookName, LookName>> = { slimFir: 'youngFir', cedar: 'lawnCedar' };
 const EVER = new Set(['shrub', 'holly', 'madrona']);
-const ROYAL = [0x304b24, 0x364e25, 0x2b4521];
+const BLOOM = new Set(['shower tree', 'poinciana', 'pink tecoma', 'white tecoma']);
 
 const one = new THREE.Color();
 /** Trees along one street were planted together: they are of one kind, and turn together. */
@@ -74,7 +82,7 @@ export function dress(out: Dress, region: Region, kind: number, size: number, x:
     const list = (Array.isArray(way[0]) && Array.isArray(way[0][0]) ? way[0] : way) as Way;
     if (list !== way) [, own, late] = way as [Way, number[], number[]?];
     name = (list.find(([, to]) => !to || high <= to) ?? list[list.length - 1])[0];
-    if (LEAFY.has(name) && high < YOUNG[0] && wide < high * YOUNG[1]) name = LOBED.has(species!) ? 'young' : 'slip';
+    if (LEAFY.has(name) && high < YOUNG[0] && wide < high * YOUNG[1] && species !== 'ironwood' && species !== 'cook pine') name = LOBED.has(species!) ? 'young' : 'slip';
     // A slim conifer has boughs all the way down, whatever its species. A pine that slim would be a pole with a tuft.
     else if (kind === TREE.cypress) name = high < 14 ? 'spire' : 'lawnCedar';
     else if (kind !== TREE.tall && high < 22) name = ALONE[name] ?? name;
@@ -90,6 +98,7 @@ export function dress(out: Dress, region: Region, kind: number, size: number, x:
   out.wide = wide ? Math.min(1.5, Math.max(0.65, wide / l.wide / k)) * k * l.wide : l.wide * k * (0.88 + ((turn * 71) % 1) * 0.26);
   if (name === 'monkeypod') out.wide = Math.min(l.wide, wide || l.wide * k);
   if (name === 'mango') out.wide = Math.min(l.wide * k, wide || Infinity);
+  if (wide && way && (l.palm || species === 'cook pine')) out.wide = wide;
   // The simple coconut leans a fixed distance, whatever its height.
   if (l.palm && !wide) out.wide = l.wide * (name === 'coconut' ? 1 : 0.85 + 0.15 * size);
   const yellow = !l.palm && !region.tropic && fall < region.fall * (species ? 1.25 : 1) && !(species && EVER.has(species)), q = lone ? (turn * 100) % 1 : (sort * 41 + ((turn * 100) % 1) * 0.35) % 1;
@@ -99,5 +108,6 @@ export function dress(out: Dress, region: Region, kind: number, size: number, x:
   // No two trees are of quite the same green.
   one.setRGB(0.94 + ((turn * 59) % 1) * 0.14, 1, 0.9 + ((turn * 83) % 1) * 0.2); out.tint.multiply(one);
   out.moss = (l.moss ?? 0.12) * (region.dry > 0.35 ? 0 : 0.5 + ((turn * 43) % 1) * 0.6);
+  out.bloom = species && BLOOM.has(species) ? .08 + .3 * ((turn * 79) % 1) : 0;
   return true;
 }
