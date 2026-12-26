@@ -57,6 +57,8 @@ export interface Region {
 const list = (s: string) => s.split(' ');
 /** Around the Mediterranean and in Arabia grows the stout date palm. */
 export const datePalm = (r: Region) => r.europe || (r.dry > 0.6 && r.cc !== 'us');
+/** The worker and the renderer see the same tree, down to the precision of TileData.trees. */
+export const lowland = (r: Region, y: number, turn: number) => r.tropic > 0 && Math.fround(y) < 1500 && (Math.fround(turn) * 53) % 1 < r.tropic;
 const LEFT = list('gb ie jp au nz in pk bd lk np bt th my sg id bn tl hk mo za na bw zw zm mw mz tz ke ug ls sz mu sc cy mt jm bb tt bs ag dm gd kn lc vc gy sr fj pg sb to ws ki nr tv im je gg vi vg ai ky bm tc ms fk sh ck nu tk nf');
 const MED = list('es pt it gr mt cy hr al me si tr il lb fr mc va sm ad');
 const NORTH = list('gb ie nl be de dk se no fi is pl cz sk at ch lu ee lv lt hu ro bg rs ba mk ua by ru');

@@ -60,6 +60,53 @@ class Herd {
 /** Numbers of a dressed plant: x, y, z, turn, how much higher and wider than its model, which look, red, green, blue, moss, a number of its own, and its size in metres. Then what frame() remembers:
  * the version you see, the one that takes its place, how far that has come (0 none), and in which picture it was last seen. Last how much thicker its trunk is than that of the model. */
 const N = 18;
+const mango = NAMES.indexOf('mango'), rain = NAMES.indexOf('monkeypod'), slip = NAMES.indexOf('slip');
+const replaced = new WeakMap<Float32Array, Map<number, Float32Array>>();
+
+/** Index the whole stand before checking palms, including those in the next block or tile.
+ * A small tree underneath keeps the trunk the rider can bump into. */
+export function understorey(blocks: Float32Array[]) {
+  const crowns = new Map<number, number[]>(), key = (x: number, z: number) => Math.floor(x / 16) * 65536 + Math.floor(z / 16);
+  // A nearer trunk may have arrived on a neighbouring tile since the last sort.
+  for (const d of blocks) {
+    const saved = replaced.get(d);
+    if (!saved) continue;
+    for (const [i, palm] of saved) { d.set(palm, i + 4); d[i + 15] = d[i + 16] = 0; }
+    saved.clear();
+  }
+  for (const d of blocks) for (let i = 0; i < d.length; i += N) {
+    const k = d[i + 6];
+    if (k !== rain && k !== mango) continue;
+    const x = d[i], z = d[i + 2], r = d[i + 5] * LOOKS[NAMES[k]].wide;
+    const id = key(x, z), list = crowns.get(id);
+    if (list) list.push(x, z, r); else crowns.set(id, [x, z, r]);
+  }
+  if (!crowns.size) return;
+  const inside = (x: number, z: number, trunk: boolean) => {
+    let shade = false;
+    for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) {
+      const c = crowns.get(key(x + a, z + b));
+      if (c) for (let i = 0; i < c.length; i += 3) {
+        const d = (c[i] - x) ** 2 + (c[i + 1] - z) ** 2;
+        if (trunk && d < 16) return -1;
+        if (d < (0.75 * c[i + 2]) ** 2) shade = true;
+      }
+    }
+    return shade ? 1 : 0;
+  };
+  for (const d of blocks) for (let i = 0; i < d.length; i += N) {
+    const name = NAMES[d[i + 6]];
+    if (!LOOKS[name].palm || d[i + 1] + 0.06 >= 1500) continue;
+    const x = d[i], z = d[i + 2], lean = PALMS[TREE.coco].lean * d[i + 5];
+    const shade = inside(x, z, true);
+    if (shade < 0 || (!shade && (name !== 'coconut' || !inside(x + lean * Math.cos(d[i + 3]), z + lean * Math.sin(d[i + 3]), false)))) continue;
+    let saved = replaced.get(d);
+    if (!saved) replaced.set(d, saved = new Map());
+    saved.set(i, d.slice(i + 4, i + 13));
+    d[i + 6] = slip; d[i + 4] = d[i + 5] = 0.5 + 0.22 * d[i + 11]; d[i + 12] = d[i + 4] * LOOKS.slip.high;
+    d[i + 15] = d[i + 16] = 0;
+  }
+}
 /** From so many times its size on a plant is drawn with fewer leaves, with a few large cards, as a picture; but never closer or farther than so many metres. */
 export const STEPS = [[7, 2.1, 28], [15, 4.4, 85], [30, 7, 200]] as const;
 const WALK = 12, AFAR = 420;
@@ -71,13 +118,14 @@ export class Flora {
   /** The simple trees are no longer needed. */ there = false;
   private s?: Stock; private stop: () => void; private cards!: Herd; private near!: Herd; /** Cards that throw the shadows of trees far off. */ private dark!: Herd; private levels: Herd[][] = []; private casters: Herd[][] = [];
   private coats = new WeakMap<Float32Array, Float32Array>();
+  private edges = new WeakMap<Float32Array, number>();
   /** Plants that may change their version before the next update: the list each is in, and its place there. */ private lists: Float32Array[] = []; private spots: number[] = []; private some = 0;
   /** Less in thick woods, so that the number of leaves stays about the same. */ private detail = small() ? 0.6 : 1;
   /** How many pictures there have been. */ private now = 1;
   private frustum = new THREE.Frustum(); private m4 = new THREE.Matrix4(); private ball = new THREE.Sphere();
 
   /** again: the trees have to be sorted anew. */
-  constructor(private region: Region, private again: () => void, private room: (x: number, z: number) => boolean) {
+  constructor(private region: Region, private again: () => void, private room: (x: number, z: number) => number) {
     this.stop = stock((s) => {
       this.s = s;
       this.levels = s.shapes.map((l, k) => l.map((g, j) => new Herd(g, s.skins[k], [70, 420, 1500][j])));
@@ -91,6 +139,12 @@ export class Flora {
   get on() { return !!this.s?.ready; }
   /** Whether there is a scanned plant for this kind of TREE. surveyed: somebody has named its species. Then the slim ones are conifers of the north and not those of the Mediterranean. */
   covers(kind: number, surveyed = false) { return kind === TREE.leaf || kind === TREE.fir || kind === TREE.tall || kind === TREE.pine || !!PALMS[kind] || (surveyed && kind === TREE.cypress); }
+
+  /** Only border blocks can have a wall or a crown on a square that came later. */
+  border(a: Float32Array, version: number) {
+    if (this.edges.get(a) === version) return;
+    this.coats.delete(a); this.edges.set(a, version);
+  }
 
   /** How everything in a list looks. It never changes, so it is worked out once. */
   private coat(a: Float32Array, wide: number, garden: boolean, species?: readonly string[]): Float32Array {
@@ -125,6 +179,7 @@ export class Flora {
   /** Sorts all plants around p anew. trees, yard: blocks of them, the nearest first. wide: how many numbers a tree has there. */
   sort(p: THREE.Vector3, high: boolean, trees: [number, Float32Array][], yard: [number, Float32Array][], reach: number, wide = 6, species?: readonly string[]) {
     if (!this.on) return;
+    if (this.region.tropic && this.region.dry <= 0.6 && trees.some(([, a]) => !this.coats.has(a))) understorey(trees.map(([, a]) => this.coat(a, wide, false, species)));
     const { cards, casters } = this, walk = high ? 60 : WALK, m = lit.all, R = LIT.right * 4, U = LIT.up * 4, S = LIT.sun * 4, throwers: number[][] = [[], [], []], from: Float32Array[][] = [[], [], []];
     const pa = p.x * m[R] + p.y * m[R + 1] + p.z * m[R + 2], pb = p.x * m[U] + p.y * m[U + 1] + p.z * m[U + 2], pd = p.x * m[S] + p.y * m[S + 1] + p.z * m[S + 2];
     let close = 0, far = 0;

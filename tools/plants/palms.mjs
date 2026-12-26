@@ -65,4 +65,29 @@ for (const side of [-1, 1]) for (let i = 0; i < 6; i++) {
   }
 }
 page.lay(bleed(spray.done()), 0, 1024);
+
+// Mango leaves hang in rosettes. A pale rib divides the glossy faces.
+function rosette(card, x, y, size, young) {
+  for (let j = 0; j < 9; j++) {
+    const a = (j - 4) * 0.42 + roll(-0.19, 0.19), l = size * roll(0.66, 1), w = l * roll(0.065, 0.092), light = roll(0.61, 1.36);
+    const dx = Math.cos(a) * l, dy = Math.sin(a) * l;
+    const at = (t, width) => [x + dx * t + 0.46 * t * t * (l - dx), y + dy * t * (1.27 - 0.52 * t), width];
+    const rgb = young ? [2.05, 0.51, 0.54] : [roll(0.8, 1.12), 1, roll(0.9, 1.22)];
+    blade(card, [at(0, 0.5), at(0.32, w * 0.87), at(0.6, w), at(0.84, w * 0.46), at(1, 0)], rgb.map((v) => v * light), roll(0.25, 0.85));
+    blade(card, [at(0, 0.55), at(0.46, 0.6), at(0.89, 0)], [1.8, young ? 0.74 : 1.47, 0.87], 0.2);
+  }
+}
+for (const young of [false, true]) {
+  const side = young ? 224 : 320, card = new Card(side, side, [0, -160, 320, 160]);
+  blade(card, [[1, 0, 3], [109, 6, 2], [226, 0, 0]], stem, 0.35);
+  for (let i = 0; i < 17; i++) {
+    const x = 57 + i * 12 + roll(-9, 9), y = (i % 2 ? 1 : -1) * (i === 16 ? 2 : i % 4 < 2 ? roll(67, 96) : roll(17, 44));
+    blade(card, [[x * 0.6, 3, 1.8], [x - 18, y * 0.68, 1.2], [x, y, 0.6]], stem, 0.28);
+    rosette(card, x, y, Math.min(71, 310 - x), young);
+  }
+  page.lay(bleed(card.done()), young ? 672 : 336, 1024);
+}
+const inside = new Card(80, 96, [0, 0, 80, 96]);
+for (let i = 0; i < 260; i++) rosette(inside, roll(-26, 80), roll(-20, 116), 22, false);
+page.lay(inside.done(), 936, 1024);
 page.save(`${process.argv[2]}/palms`);

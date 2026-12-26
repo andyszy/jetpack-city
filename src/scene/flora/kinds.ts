@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { datePalm, type Region } from '../../shared/region';
+import { mix, smooth } from '../../shared/geo';
+import { datePalm, lowland, type Region } from '../../shared/region';
 import { PALMS, TREE } from '../../shared/types';
 import { type LookName, LOOKS, NAMES } from './grow';
 
@@ -27,22 +28,33 @@ const LEAFY = new Set<LookName>(['maple', 'plane', 'round', 'upright', 'airy', '
 /** What stands by itself, not in a wood, keeps its lower boughs. */
 const ALONE: Partial<Record<LookName, LookName>> = { slimFir: 'youngFir', cedar: 'lawnCedar' };
 const EVER = new Set(['shrub', 'holly', 'madrona']);
+const ROYAL = [0x304b24, 0x364e25, 0x2b4521];
 
 const one = new THREE.Color();
 /** Trees along one street were planted together: they are of one kind, and turn together. */
 const grove = (x: number, z: number, k: number) => { const s = Math.sin(Math.floor(x / 95) * 127.1 + Math.floor(z / 95) * 311.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
 const pick = <T>(l: T[], q: number) => l[Math.floor(q * l.length) % l.length];
 
+/** Two in three follow the grove: rain trees on open lawns, mangoes nearer houses, ficus in tight spots. Blend the edges. */
+function tropical(size: number, x: number, z: number, turn: number, wall: number, high: number, wide: number): [LookName, number] {
+  const u = smooth(0, 1, x / 95 - Math.floor(x / 95)), v = smooth(0, 1, z / 95 - Math.floor(z / 95));
+  const row = (z: number) => mix(grove(x, z, 3), grove(x + 95, z, 3), u), park = wall > 22 + 12 * mix(row(z), row(z + 95), v);
+  const same = (turn * 107) % 1 < 2 / 3, other = (turn * 97) % 1;
+  if (size >= 1.5 && wall >= 13 && (park ? same : !same && other < 0.3) && (!high || (high >= 11 && wide >= Math.max(8, high * 0.65)))) return ['monkeypod', Math.min(14, 8.2 * size)];
+  const h = high || Math.min(18, Math.max(12, size * 8.7), wall * 1.5);
+  if (h >= 12 && h <= 18 && (park ? !same && other < 0.3 : same) && (!high || (wide >= h * 0.54 && wall >= h / 1.5))) return ['mango', h];
+  return [same ? 'ficus' : pick(['round', 'airy', 'ficus'], other), 7.4 * size];
+}
+
 /** Where nobody has measured the trees: what is likely. */
-function guess(kind: number, size: number, sort: number, turn: number, region: Region, y: number): [LookName, number] | null {
+function guess(kind: number, size: number, sort: number, turn: number, region: Region, x: number, y: number, z: number, high: number, wide: number, room?: (x: number, z: number) => number): [LookName, number] | null {
   if (PALMS[kind]) {
     const name = kind === TREE.coco ? 'coconut' : kind === TREE.fan ? 'fan' : datePalm(region) ? 'date' : 'royal';
     return [name, LOOKS[name].high * size];
   }
-  if (kind === TREE.leaf && y < 1500 && (turn * 53) % 1 < region.tropic) {
-    // Unlike a row of street trees, a park has many kinds growing side by side.
-    if (region.dry <= 0.6 && size >= 1.5 && (turn * 107) % 1 < 1 / 3) return ['monkeypod', Math.min(14, 8.2 * size)];
-    return [pick(['ficus', 'round', 'airy', 'madrona'], (turn * 97) % 1), 7.4 * size];
+  if ((kind === TREE.leaf || kind === TREE.fir || kind === TREE.tall) && lowland(region, y, turn)) {
+    if (region.dry > 0.6 || size < 1.4) return [pick(['ficus', 'round', 'airy', 'ficus'], sort), 7.4 * size];
+    return tropical(size, x, z, turn, room ? room(x, z) : Infinity, high, wide);
   }
   // Between the firs of the northwest it is bigleaf maples and alders that grow by themselves.
   if (kind === TREE.leaf && region.conifer > 0.3 && !region.europe) return [pick(['bigleaf', 'airy', 'bigleaf', 'maple', 'round', 'bigleaf', 'airy', 'cherry'], sort), 7.4 * size];
@@ -53,7 +65,7 @@ function guess(kind: number, size: number, sort: number, turn: number, region: R
   return null;
 }
 /** Fills in what a plant looks like. False: no model for it. high and wide: surveyed height and radius. y: metres above the sea. */
-export function dress(out: Dress, region: Region, kind: number, size: number, x: number, z: number, turn: number, species?: string, high = 0, wide = 0, y = 0, room?: (x: number, z: number) => boolean): boolean {
+export function dress(out: Dress, region: Region, kind: number, size: number, x: number, z: number, turn: number, species?: string, high = 0, wide = 0, y = 0, room?: (x: number, z: number) => number): boolean {
   const lone = (turn * 31) % 1 < 0.22, sort = lone ? (turn * 97) % 1 : grove(x, z, 1), fall = lone ? (turn * 53) % 1 : grove(x, z, 2);
   if (region.snow && kind === TREE.leaf && !(species && EVER.has(species))) return false;
   const way = species ? WAYS[species] : undefined;
@@ -67,19 +79,17 @@ export function dress(out: Dress, region: Region, kind: number, size: number, x:
     else if (kind === TREE.cypress) name = high < 14 ? 'spire' : 'lawnCedar';
     else if (kind !== TREE.tall && high < 22) name = ALONE[name] ?? name;
   } else {
-    const g = guess(kind, size, sort, turn, region, y);
+    const g = guess(kind, size, sort, turn, region, x, y, z, high, wide, room);
     if (!g) return false;
-    name = g[0];
-    if (name === 'monkeypod' && ((high && (high < 11 || wide < Math.max(8, high * 0.65))) || (room && !room(x, z)))) {
-      name = 'ficus'; if (!high) high = 7.4 * size;
-    }
-    if (!high) high = g[1];
+    name = g[0]; if (!high) high = g[1];
+    if (name === 'royal' && lowland(region, y, turn)) own = ROYAL;
   }
   const l = LOOKS[name], k = high / l.high;
   out.look = no[name]; out.high = high;
   // A crown was measured from above, where neighbours run into each other. So its width counts only within reason.
   out.wide = wide ? Math.min(1.5, Math.max(0.65, wide / l.wide / k)) * k * l.wide : l.wide * k * (0.88 + ((turn * 71) % 1) * 0.26);
   if (name === 'monkeypod') out.wide = Math.min(l.wide, wide || l.wide * k);
+  if (name === 'mango') out.wide = Math.min(l.wide * k, wide || Infinity);
   // The simple coconut leans a fixed distance, whatever its height.
   if (l.palm && !wide) out.wide = l.wide * (name === 'coconut' ? 1 : 0.85 + 0.15 * size);
   const yellow = !l.palm && !region.tropic && fall < region.fall * (species ? 1.25 : 1) && !(species && EVER.has(species)), q = lone ? (turn * 100) % 1 : (sort * 41 + ((turn * 100) % 1) * 0.35) % 1;

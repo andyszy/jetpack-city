@@ -93,9 +93,9 @@ export function broadleaf(f: Broad, level: Level): Body {
   return sprays(b, f, level, r, heart, bunches);
 }
 
-function sprays(b: Body, f: Pick<Broad, 'high' | 'bare' | 'wide' | 'sprays' | 'cards' | 'spray' | 'form' | 'hang'>, level: Level, r: ReturnType<typeof dice>, heart: THREE.Vector3, bunches: { at: THREE.Vector3; size: number }[], umbrella = false) {
+function sprays(b: Body, f: Pick<Broad, 'high' | 'bare' | 'wide' | 'sprays' | 'cards' | 'spray' | 'form' | 'hang'>, level: Level, r: ReturnType<typeof dice>, heart: THREE.Vector3, bunches: { at: THREE.Vector3; size: number }[]) {
   const crown = f.high - f.bare, up = V(0, 1);
-  const keep = (umbrella ? [1, 4.2, 10.5] : [1, 4.6, 14.5])[level], fat = (umbrella ? [1, 1.8, 2.22] : [1, 1.85, 2.65])[level], total = f.sprays;
+  const keep = [1, 4.6, 14.5][level], fat = [1, 1.85, 2.65][level], total = f.sprays;
   for (const [i, c] of bunches.entries()) {
     const beat = (i * 0.618) % 1, away = c.at.clone().sub(heart); away.y *= 1.1; away.normalize();
     for (let k = 0; k < total; k++) {
@@ -103,7 +103,6 @@ function sprays(b: Body, f: Pick<Broad, 'high' | 'bare' | 'wide' | 'sprays' | 'c
       const lat = 1 - (2 * (k + 0.5)) / total, a = k * 2.39996 + i, q = Math.sqrt(1 - lat * lat), d = V(Math.cos(a) * q, lat, Math.sin(a) * q).addScaledVector(away, 0.45).add(V(r(-0.3, 0.3), r(-0.3, 0.3) - f.hang * 0.45, r(-0.3, 0.3))).normalize(), size = f.spray * r(0.75, 1.2), start = r(0.02, 0.42), card = f.cards[Math.floor(r() * f.cards.length)], tw = V(r(-1, 1), r(-1, 1), r(-1, 1)), dark = r(0.9, 1.08);
       if (level && k % keep >= 1) continue;
       const S = size * fat, wide = d.clone().cross(tw).normalize().multiplyScalar(S * 0.5);
-      if (umbrella) { d.y *= [0.74, 0.61, 0.55][level]; wide.y *= 0.7; }
       const p = c.at.clone().addScaledVector(d, c.size * start - S * [0, 0.25, 0.4][level]), along = d.clone().multiplyScalar(S), mid = p.clone().addScaledVector(along, 0.62);
       const rim = mid.clone().sub(heart), hull = Math.min(1.1, Math.hypot(rim.x, rim.z) / (f.wide * f.form(Math.min(0.98, Math.max(0.02, (mid.y - f.bare) / crown))) + 0.01)), deep = Math.max(hull ** 1.6, Math.max(0, (mid.y - f.bare) / crown - 0.55) * 2);
       const light = Math.min(1, (0.2 + 0.62 * Math.min(1, deep) + 0.26 * Math.max(-0.5, d.y) + 0.12 * Math.max(0, d.dot(away))) * dark), n = away.clone().multiplyScalar(0.62).addScaledVector(d, 0.7).addScaledVector(up, 0.22).normalize();
@@ -145,32 +144,103 @@ const B = (f: Omit<Broad, 'seed'> & { seed?: number }, more: Omit<Look, 'high' |
 const fir = { bark: BARK.fir, boughs: [CARD.firA, CARD.firB], hang: CARD.firSide, sag: 0.45, lift: 0.5, flat: 0.56, skirt: 0.3 }, big = [CARD.bigA, CARD.bigB], lobed = [CARD.lobedA, CARD.lobedB], oval = [CARD.ovalA, CARD.ovalB];
 const FIR = [0x36482b, 0x3c4e2c, 0x33442b, 0x40542f], YELLOW = [0x9c7420, 0x8f691e, 0xa57f2a, 0x826425], ORANGE = [0x7c4d27, 0x84592a, 0x704426], RED = [0x6e3727, 0x7b412b, 0x60352a];
 
-/** Seven low forks spread out under a shallow dome. */
+/** Five low limbs arch up and fork, then run almost level under the rim. */
 function rainTree(level: Level): Body {
-  const b = new Body(), r = dice(76), bunches = [], bark = BARK.rough;
+  const b = new Body(), r = dice(76), bark = BARK.rough, clouds: THREE.Vector3[] = [];
   const at = (a: number, d: number, y: number) => V(Math.cos(a) * d, y, Math.sin(a) * d);
-  b.tube([V(0, -0.5), V(0, 0.18), V(-0.08, 1.2), V(0.06, 2.55), V(0.18, 3.65)], (t) => 0.6 - 0.22 * t, [14, 7, 4][level], bark, { flare: 0.78, around: 3, foot: 0.56 });
-  for (let i = 0; i < 7; i++) {
-    const a = i * 2.39996 + r(-0.14, 0.14), y = 2.4 + i * 0.18, lift = r(-0.75, 0.75);
-    const root = V(0.12, y), elbow = at(a + r(-0.19, 0.19), 2.38, 5.2 + lift), tip = at(a, 5.45, 7.65 + lift);
-    const limb = [root, at(a + 0.13, 0.88, y + 1.08), elbow, at(a - 0.06, 4.4, 6.2 + lift), tip];
-    b.tube(level === 2 ? [root, elbow, tip] : limb, (t) => 0.32 - 0.16 * t, [8, 5, 3][level], bark, { light: 0.54 });
-    // Neighbouring sprays share a bough until just below the canopy.
-    let fork = tip;
-    for (let j = 0; j < 7; j++) {
-      const outer = j < 4, d = (outer ? 8.25 : j < 6 ? 5.3 : 2.4) + r(-0.64, 0.64), angle = a + (outer ? (j - 1.5) * 0.22 : (j - 5) * 0.52 + 0.24) + r(-0.09, 0.09);
-      const end = at(angle, d, 12.15 - d * d * 0.015 + r(-0.34, 0.34) + lift * 0.3), from = outer ? tip : elbow;
-      bunches.push({ at: end, size: r(1.65, 2.15) });
-      const twist = r(-0.72, 0.72);
-      if (j % 2 === 0) {
-        fork = from.clone().lerp(end, 0.58).add(at(angle + 1.57, twist, lift * 0.6));
-        const bend = from.clone().lerp(fork, 0.48).add(at(a, twist * 0.6, -0.33));
-        b.tube(level ? [from, fork] : [from, bend, fork], (t) => 0.158 - 0.07 * t, level ? 3 : 5, bark, { light: 0.48 });
+  const trunk = [V(0, -0.5), V(0, 0.15), V(-0.05, 0.85), V(-0.03, 1.68), V(0.08, 2.45), V(0.16, 3.16)];
+  b.tube(level === 2 ? [trunk[0], trunk[3], trunk[5]] : trunk, (t) => 0.68 - 0.19 * t, [14, 7, 4][level], bark, { flare: 0.82, around: 3, foot: 0.62, light: 0.72 });
+  const branch = (p: THREE.Vector3, bend: THREE.Vector3, q: THREE.Vector3, thick: number, thin: number, steps: number, sides: number) => {
+    b.tube(new THREE.QuadraticBezierCurve3(p, bend, q).getPoints(steps), (t) => thick + (thin - thick) * t, sides, bark, { light: 0.52 });
+  };
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.25664 + r(-0.08, 0.08), y = 1.92 + (i * 2 % 5) * 0.28, lift = r(-0.78, 0.78), twist = r(-0.22, 0.22);
+    const root = V(0.08, y), fork = at(a, r(3.1, 3.85), 6.42 + lift);
+    const limb = new THREE.CubicBezierCurve3(root, at(a + twist, 0.85, y + 2.34), at(a + twist, 1.92, fork.y - 1.15), fork);
+    b.tube(limb.getPoints([6, 3, 2][level]), (t) => 0.44 - 0.18 * t, [10, 5, 3][level], bark, { light: 0.62, around: 2 });
+    const high = at(a + 0.31, 4.18, 9.52 + lift * 0.4);
+    branch(fork, at(a + 0.22, 4.45, fork.y + 1.36), high, 0.18, 0.107, [4, 2, 1][level], level ? 3 : 6);
+    branch(high, at(a + 0.46, 3.95, 10.92), at(a + 0.58, 2.4, 11.88), 0.103, 0.035, level ? 1 : 3, level ? 3 : 4);
+    if (!level) branch(high, at(a + 0.23, 4.78, 10.83), at(a, 5.57, 11.16), 0.075, 0.024, 2, 4);
+    for (const side of [-1, 1]) {
+      const angle = a + side * r(0.24, 0.37), elbow = at(angle, r(5.9, 6.55), 8.99 + lift * 0.64 + r(-0.4, 0.4));
+      branch(fork, at(a + side * 0.12, 4.85, elbow.y - 0.7), elbow, 0.222, 0.134, level ? 2 : 4, [7, 4, 3][level]);
+      for (const s of [-1, 1]) {
+        const ray = angle + s * 0.16, tip = at(ray, r(8.31, 8.97), 10.04 + lift * 0.4 + r(-0.33, 0.33));
+        branch(elbow, at(angle + s * 0.06, 7.3, tip.y + 0.07), tip, 0.114, 0.027, 3 - level, level ? 3 : 5);
+        clouds.push(tip, at(ray + 0.13, r(7.12, 7.83), tip.y + r(0.86, 1.43)), at(ray, r(4.9, 5.98), (s === side ? 11.81 : 10.64) + r(-0.43, 0.43)));
       }
-      if (level < 2 || j % 2 === 0) b.tube([fork, end], (t) => 0.084 - 0.064 * t, level ? 3 : 4, bark, { light: 0.42 });
+      clouds.push(at(angle, r(2.8, 3.5), 12.22 + r(-0.35, 0.35)));
+    }
+    clouds.push(at(a, 1.1, 12.54 + r(-0.16, 0.16)));
+  }
+  // Keep the same little domes at every distance. Broader sprays reach further back into them.
+  const length = [1.23, 2.84, 3.34][level], half = [0.52, 0.58, 0.52][level];
+  for (const [i, centre] of clouds.entries()) {
+    const leaf = dice(201 + i), beat = leaf(), rim = Math.hypot(centre.x, centre.z) / 9;
+    const count = [41, 5, rim > 0.83 || rim < 0.2 ? 3 : 2][level];
+    const out = V(centre.x / 9, 1 - rim, centre.z / 9).normalize();
+    for (let j = 0; j < count; j++) {
+      const lat = 1 - 2 * ((j * 17 + 12) % 41 + 0.5) / 41, a = j * 2.39996 + beat * 6.283;
+      const d = at(a, Math.sqrt(1 - lat * lat), lat).addScaledVector(out, 0.24).normalize();
+      const w = d.clone().cross(V(leaf(-1, 1), leaf(-1, 1), leaf(-1, 1))).normalize(), size = length * leaf(0.86, 1.13);
+      const n = d.clone().multiplyScalar(0.72).addScaledVector(out, 0.64).add(V(0, 0.38)).normalize();
+      const light = Math.min(1, 0.61 + n.y * 0.24 + d.dot(out) * 0.17 + leaf(-0.06, 0.06));
+      d.y = d.y * 0.7 - 0.18 * rim * rim;
+      const p = centre.clone().addScaledVector(d, leaf(1.44, 1.84) + level * 0.13 - size);
+      w.y *= level === 2 ? 0.8 : 0.74;
+      b.hold = p;
+      b.card(CARD.compound, p, d.multiplyScalar(size), w.multiplyScalar(size * half), n, [light * 0.75, light], [0.21, 0.72], beat);
     }
   }
-  return sprays(b, { high: 14, wide: 11, bare: 8.5, sprays: 30, cards: [CARD.compound], spray: 1.78, form: bell(0.35, 0.85), hang: 0.08 }, level, r, V(0, 11.3), bunches, true);
+  b.hold = null;
+  return b;
+}
+
+/** The lowest limbs run out almost level. Rosettes hang in overlapping tiers from their tips. */
+function mango(level: Level): Body {
+  const b = new Body(), r = dice(79), bark = BARK.rough, at = (a: number, d: number, y: number) => V(Math.cos(a) * d, y, Math.sin(a) * d);
+  const trunk = [V(0, -0.4), V(0, 0.18), V(0.06, 1.1), V(-0.05, 1.86), V(-0.08, 2.65)];
+  b.tube(level === 2 ? [trunk[0], trunk[2], trunk[4]] : trunk, (t) => 0.47 - 0.16 * t, [12, 6, 4][level], bark, { flare: 0.64, around: 3, foot: 0.45, light: 0.54 });
+  const arms = [];
+  for (let i = 0; i < 7; i++) {
+    const a = i * 6.283 / 7 + r(-0.18, 0.18), y = 1.45 + i * 0.17;
+    const path = [V(0, y), at(a - 0.08, 1.2, y + 1), at(a + 0.12, 2.9, y + 1.7), at(a, 3.45, 6.1), at(a - 0.14, 3.6, 9.6)];
+    arms.push(path);
+    b.tube(level === 2 ? [path[0], path[2], path[4]] : path, (t) => 0.26 - t * 0.19, [8, 5, 3][level], bark, { light: 0.36 });
+  }
+  // The shaded leaves inside the dome close the gaps even where the outer sprays have thinned.
+  const core = [[4.15, 3.55], [5.8, 5.1], [8.7, 5.6], [11, 4.85], [12.6, 3.1], [13.45, 0]];
+  for (let i = 0; i <= 9; i++) for (const [j, [y, radius]] of core.entries()) {
+    const a = (i + 0.15 * j) * Math.PI * 2 / 9, p = at(a, radius * (1 + level * 0.09), y + 0.38 * Math.sin(a * 4 + j) - (j ? 0 : level * 0.52)), n = at(a, 1, (y - 7) * 0.2);
+    const k = b.vert(p, n, CARD.inside[i % 2 ? 2 : 0], CARD.inside[j % 2 ? 3 : 1], 0.31 + (y - 3) * 0.031, 0.08, 0.5);
+    if (i && j) { const prev = k - core.length; b.tri(prev - 1, prev, k); b.tri(k, k - 1, prev - 1); }
+  }
+  const count = [24, 6, 2][level], length = [1, 1.68, 2.08][level];
+  let bunch = 0;
+  for (const [n, radius, y] of [[14, 5.2, 4.6], [16, 6.05, 6.9], [14, 5.8, 9.4], [11, 4.55, 11.45], [6, 2.35, 12.7], [1, 0, 12.95]]) {
+    for (let i = 0; i < n; i++, bunch++) {
+      const a = (i + r(-0.1, 0.1)) * 6.283 / n + y, centre = at(a, radius + r(-0.31, 0.31), y + r(-0.38, 0.38));
+      const arm = arms[Math.round(a * 7 / 6.283) % 7], base = arm[y < 6 ? 2 : y < 9 ? 3 : 4], bend = base.clone().lerp(centre, 0.57).add(at(a + 1.57, r(-0.52, 0.52), 0.39));
+      if (!level || (level === 1 && y < 9)) b.tube(level ? [base, centre] : [base, bend, centre], (t) => 0.103 - t * 0.079, level ? 3 : 4, bark, { light: 0.34 });
+      const out = at(a, radius, (y - 7) * 1.4).normalize(), beat = r(), young = bunch % 10 === 3, leaf = dice(90 + bunch);
+      // Keep the same growing tips from one level to the next, with fewer and broader sprays behind them.
+      for (let j = 0; j < count; j++) {
+        const lat = 1 - 2 * (((j * 7 + 9) % 24 + 0.5) / 24), dir = at(a + j * 2.39996 + beat - 0.5, Math.sqrt(1 - lat * lat), lat).addScaledVector(out, 0.28).normalize();
+        const w = dir.clone().cross(V(leaf(-1, 1), leaf(-1, 1), leaf(-1, 1))).normalize(), size = leaf(1.71, 2.18);
+        const l = size * length, normal = out.clone().addScaledVector(dir, 0.64).add(V(0, 0.25)).normalize();
+        const light = Math.min(1, 0.51 + 0.21 * normal.y + 0.23 * dir.dot(out) + 0.13 * y / 15);
+        const tip = centre.clone().addScaledVector(dir, size * 1.07).addScaledVector(out, level * 0.21), p = tip.clone().addScaledVector(dir, -l);
+        w.multiplyScalar(l * 0.49); w.y *= 0.76;
+        const card = young && dir.dot(out) > 0.66 ? CARD.flush : CARD.mango;
+        b.hold = p;
+        const path = level ? [p, tip] : [p, p.clone().lerp(tip, 0.52).add(V(0, 0.32)), tip];
+        b.ribbon(card, path, [w, w, w], () => normal, [light * 0.64, light], [0.16, 0.62], beat);
+      }
+      b.hold = null;
+    }
+  }
+  return b;
 }
 
 /** All looks. The order counts: far pictures are kept by it. */
@@ -206,12 +276,13 @@ export const LOOKS = {
   royal: palm('royal', 4.1, [0x425e26, 0x496127, 0x395522], new THREE.Color(1.55, 2.2, 2.48)),
   fan: palm('fan', 2.35, [0x475c2a, 0x4c632e, 0x425932], new THREE.Color(1.64, 2.05, 2.28)),
   date: palm('date', 3.8, [0x485e36, 0x50633a, 0x455b34], new THREE.Color(2.05, 1.88, 1.62)),
-  monkeypod: { high: 14, wide: 11, girth: 0.56, stems: 1, grow: rainTree, tint: [0x3b5322, 0x415b27, 0x475e25], wood: 0xc6b5aa, moss: 0.28 } as Look,
+  monkeypod: { high: 14, wide: 11, girth: 0.62, stems: 1, grow: rainTree, tint: [0x375222, 0x3d5826, 0x405a27], wood: 0x829eae, moss: 0.28 } as Look,
   ficus: B({ high: 11, wide: 4.7, bare: 2.6, girth: 0.35, bark: BARK.smooth, stems: 1, apart: 0.62, limbs: 10, bunches: 44, bunch: 1.35, sprays: 30, cards: [CARD.glossy, ...oval], spray: 1.14, form: bell(0.52, 0.63), hang: 0.27, seed: 77 }, { tint: [0x2c4420, 0x324d21, 0x354c1d], wood: 0xc7c4b6, moss: 0.22 }),
+  mango: { high: 15, wide: 8.5, girth: 0.45, stems: 1, grow: mango, tint: [0x30451e, 0x354e22, 0x2b421d], wood: 0x829eae, moss: 0.19 } as Look,
 };
 export type LookName = keyof typeof LOOKS;
 export const NAMES = Object.keys(LOOKS) as LookName[];
-export const palmPage = (n: LookName) => LOOKS[n].palm || n === 'monkeypod';
+export const palmPage = (n: LookName) => LOOKS[n].palm || n === 'monkeypod' || n === 'mango';
 /** What makes the three coarser versions look like the first, so that one sees no change: how bright their leaves are, how much sun comes through them, then how much of its shadow the second version and the picture keep. Fewer, larger leaves hide more of the dark inside. Worked out by shots/change.mjs. */
 export const EVEN: Partial<Record<LookName, readonly number[]>> = {
   oldFir: [1.02, 1.07, 1.12, 1, 1, 0.75, 1, 1],
@@ -238,6 +309,7 @@ export const EVEN: Partial<Record<LookName, readonly number[]>> = {
   royal: [1, 1.01, 1.05, 1, 0.94, 0.66, 1, 1],
   fan: [1, 1.03, 1.03, 1, 0.93, 0.62, 1, 1],
   date: [1, 1.02, 1.04, 1, 0.9, 0.61, 1, 1],
-  monkeypod: [1.01, 1.03, 1.09, 0.77, 0.57, 0.42, 0.96, 0.94],
+  monkeypod: [1.12, 1.13, 1.01, 1, 1, 0.34, 1, 0.95],
   ficus: [1, 0.99, 1.04, 0.65, 0.45, 0.4, 0.96, 0.91],
+  mango: [1.09, 1.13, 0.99, 0.65, 0.46, 0.29, 1, 0.96],
 };

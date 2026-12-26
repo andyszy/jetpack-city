@@ -11,6 +11,7 @@ export const CARD = {
   glossy: at(1024, 1536, 512, 512), frondA: at(1536, 1536, 512, 128), frondB: at(1536, 1664, 512, 128), fern: at(1536, 1792, 512, 256),
   // On their own page: tools/plants/palms.mjs.
   feather: palm(0, 0, 1024, 256), stiff: palm(0, 256, 1024, 256), fan: palm(0, 512, 512, 512), dry: palm(512, 512, 512, 512), compound: palm(0, 1024, 320, 320),
+  mango: palm(336, 1024, 320, 320), flush: palm(672, 1024, 224, 224), inside: palm(936, 1024, 80, 96),
 };
 /** The kinds of bark on the other picture. 0 is a leaf. */
 export const BARK = { fir: 1, cedar: 2, rough: 3, smooth: 4, green: 5 };

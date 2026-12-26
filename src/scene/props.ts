@@ -169,8 +169,10 @@ export class Props {
       if (d.lod || x < d.x - reach || z < d.z - reach || x > d.x + d.size + reach || z > d.z + d.size + reach) continue;
       const age = name === 'trees' && d.late ? (performance.now() - d.late) / 1000 : GROWN;
       for (const [k, a] of this.bin(d, name, width)) {
-        const away = Math.hypot(d.x + (Math.floor(k / 64) - 0.5) * BIN - x, d.z + (k % 64 - 0.5) * BIN - z);
-        if (away <= reach + BIN * 0.71) out.push([away, age < GROWN ? sprout(a, width, age, x, z) : a]);
+        const u = (Math.floor(k / 64) - 0.5) * BIN, v = (k % 64 - 0.5) * BIN, away = Math.hypot(d.x + u - x, d.z + v - z);
+        if (away > reach + BIN * 0.71) continue;
+        if (name === 'trees' && this.world.region.tropic && Math.min(u, v, d.size - u, d.size - v) < BIN / 2 + 76) this.flora.border(a, this.world.version);
+        out.push([away, age < GROWN ? sprout(a, width, age, x, z) : a]);
       }
     }
     return out.sort((a, b) => a[0] - b[0]);
@@ -237,7 +239,7 @@ export class Props {
     };
     // The closest get the full shape. So these wait until all are known.
     const region = this.world.region, first: [number, Float32Array, number][] = [];
-    const reach = region.alpine ? 405 : high ? 2200 : 1100, blocks = this.blocks('trees', WOODY, p.x, p.z, reach), share = this.thinned(blocks);
+    const reach = region.alpine ? 405 : high ? 2200 : 1100, blocks = this.blocks('trees', WOODY, p.x, p.z, reach + (region.tropic ? 16 : 0)), share = this.thinned(blocks);
     flora.sort(p, high, blocks, high ? [] : this.blocks('yard', 8, p.x, p.z, 190), reach, WOODY, NAMED);
     const close = blocks.filter(([d]) => d <= CLOSE + BIN * 0.71);
     if (!high) this.each('trees', WOODY, p.x, p.z, CLOSE, (a, i, d) => { if (!lost(a, i, d)) first.push([d, a, i]); }, close);

@@ -1,14 +1,16 @@
 import { Color } from 'three';
 import { expect, it, vi } from 'vitest';
-import { Flora } from '../src/scene/flora';
+import { Flora, understorey } from '../src/scene/flora';
 import { LOOKS, NAMES } from '../src/scene/flora/grow';
 import { dress } from '../src/scene/flora/kinds';
 import { type Region, regionFor } from '../src/shared/region';
 import { TREE } from '../src/shared/types';
+import { Ground, LAWN, Mask, WOOD } from '../src/worker/geom';
+import { plant } from '../src/worker/streets';
 
 const honolulu = regionFor(21.31, -157.85, 'us'), singapore = regionFor(1.29, 103.85, 'sg'), miami = regionFor(25.8, -80.2, 'us'), dubai = regionFor(25.2, 55.27, 'ae');
 const seattle = regionFor(47.61, -122.33, 'us'), paris = regionFor(48.86, 2.35, 'fr');
-function tree(region: Region, turn = 0, size = 1.8, y = 0, kind = TREE.leaf, species?: string, high = 0, wide = 0, room?: () => boolean) {
+function tree(region: Region, turn = 0, size = 1.8, y = 0, kind = TREE.leaf, species?: string, high = 0, wide = 0, room?: () => number) {
   const d = { look: -1, high: 0, wide: 0, tint: new Color(), moss: 0 };
   expect(dress(d, region, kind, size, 0, 0, turn, species, high, wide, y, room)).toBe(true);
   return { ...d, name: NAMES[d.look] };
@@ -28,24 +30,109 @@ it('fades on both sides of the tropics', () => {
   expect(tree({ ...singapore, fall: 1 }, 0.004).tint).toEqual(tree(singapore, 0.004).tint);
 });
 
-it('mixes rain trees with other crowns even within one park grove', () => {
-  const grove = Array.from({ length: 300 }, (_, i) => tree(honolulu, i * 2.39996 % 6.28).name);
-  const rain = grove.filter((n) => n === 'monkeypod').length;
-  expect(rain).toBeGreaterThan(85);
-  expect(rain).toBeLessThan(115);
-  expect(grove.filter((n) => n === 'ficus').length).toBeLessThan(rain);
-  expect(new Set(grove).size).toBeGreaterThan(3);
+it('favours rain trees on lawns and mangoes near houses, with some other trees in each grove', () => {
+  for (const [room, favourite] of [[36, 'monkeypod'], [16, 'mango'], [5, 'ficus']] as const) {
+    const grove = Array.from({ length: 300 }, (_, i) => tree(honolulu, i * 2.39996 % 6.28, 1.8, 20, TREE.leaf, undefined, 0, 0, () => room).name);
+    const most = grove.filter((n) => n === favourite).length;
+    expect(most).toBeGreaterThan(170);
+    expect(most).toBeLessThan(250);
+    expect(grove).not.toContain('madrona');
+    expect(new Set(grove).size).toBeGreaterThan(2);
+  }
+});
+
+it('changes only guessed northern conifers, in the lowlands only', () => {
+  const bogota = regionFor(4.65, -74.08, 'co');
+  const size = 120, mask = new Mask(size, 128);
+  mask.fill([[0, 0, size, 0, size, size, 0, size]], WOOD);
+  const wood = (region: Region, y: number) => {
+    const out: number[] = [];
+    plant(new Ground(2, size, new Float32Array(9).fill(y)), mask, region, out, 0, 0, 7);
+    return out;
+  };
+  const low = wood(honolulu, 10), high = wood(honolulu, 1600), kinds = (l: number[]) => l.filter((_, i) => i % 6 === 4);
+  expect(kinds(low).every((k) => k !== TREE.fir && k !== TREE.tall)).toBe(true);
+  for (const list of [high, wood(bogota, 2640), wood(seattle, 10)]) expect(kinds(list).some((k) => k === TREE.fir || k === TREE.tall)).toBe(true);
+  expect(low.filter((_, i) => i % 3 !== 1)).toEqual(high.filter((_, i) => i % 3 !== 1));
+  for (const k of [TREE.fir, TREE.tall]) {
+    expect(tree(honolulu, 0, 1.8, 10, k).name).toBe('monkeypod');
+    expect(tree(bogota, 0, 1.8, 2640, k).name).toBe(tree(seattle, 0, 1.8, 10, k).name);
+  }
+  for (const name of ['madrona', 'holly']) expect(tree(honolulu, 0, 2, 10, TREE.leaf, name, 14, 6).name).toBe('madrona');
+  expect(tree(honolulu, 0, 2, 10, TREE.fir, 'hemlock', 14, 6).name).toBe('hemlock');
+});
+
+function park(region: Region, seen = true) {
+  const size = 120, mask = new Mask(size, 128), out: number[] = [];
+  mask.fill([[0, 0, size, 0, size, size, 0, size]], LAWN);
+  plant(new Ground(2, size, new Float32Array(9).fill(10)), mask, region, out, 400, -600, 7, seen ? { wooded: () => 0.83, shade: () => 55 } : null);
+  return out;
+}
+
+it('leaves lawn between the largest tropical crowns and keeps smaller trunks clear', () => {
+  const a = park(honolulu), trees = Array.from({ length: a.length / 6 }, (_, i) => a.slice(i * 6, i * 6 + 6));
+  const big = (t: number[]) => t[4] === TREE.leaf && t[3] >= 1.4;
+  expect(trees.filter(big).length).toBeGreaterThan(30);
+  expect(trees.some((t) => t[4] === TREE.palm)).toBe(true);
+  for (const t of trees.filter(big)) for (const u of trees) if (t !== u) {
+    expect(Math.hypot(t[0] - u[0], t[2] - u[2])).toBeGreaterThanOrEqual(big(u) ? 13 : 7);
+  }
+  expect(park(honolulu)).toEqual(a);
+});
+
+it('keeps Seattle planting byte for byte with and without a photo', () => {
+  const checksum = (seen: boolean) => new Uint8Array(new Float32Array(park(seattle, seen)).buffer).reduce((h, b) => Math.imul(h ^ b, 16777619) >>> 0, 2166136261);
+  expect(checksum(true)).toBe(445578454);
+  expect(checksum(false)).toBe(4086106482);
+});
+
+it('keeps a broad low skirt on the mango without exceeding the bigleaf budget', () => {
+  for (const level of [0, 1, 2] as const) {
+    const body = LOOKS.mango.grow(level), { position, leaf } = body.done().attributes;
+    expect(body.tris).toBeLessThanOrEqual(LOOKS.bigleaf.grow(level).tris);
+    let low = Infinity, high = 0, left = Infinity, right = -Infinity;
+    for (let i = 0; i < position.count; i++) if (!leaf.getW(i)) {
+      low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
+      left = Math.min(left, position.getX(i)); right = Math.max(right, position.getX(i));
+    }
+    expect(low).toBeGreaterThan(1);
+    expect(low).toBeLessThan(3);
+    expect(high).toBeGreaterThan(14);
+    expect(right - left).toBeGreaterThan(high * 0.98);
+  }
+});
+
+it('keeps palms out of a broad crown in the next block in either order', () => {
+  const block = (name: keyof typeof LOOKS, x: number) => {
+    const a = new Float32Array(18);
+    a.set([x, 1, 0, 0, 1, 1, NAMES.indexOf(name)]);
+    return a;
+  };
+  for (const name of ['mango', 'monkeypod'] as const) for (const reverse of [false, true]) {
+    const tree = block(name, 130), near = block('royal', 124), far = block('royal', 115), row = [tree, near, far];
+    understorey(reverse ? row.reverse() : row);
+    expect(NAMES[near[6]]).toBe('slip');
+    expect(NAMES[far[6]]).toBe('royal');
+    const closer = block(name, 121);
+    understorey([...row, closer]);
+    expect(NAMES[near[6]]).toBe('royal');
+    understorey([closer, ...row]);
+    expect(NAMES[near[6]]).toBe('royal');
+  }
 });
 
 it('keeps the rain tree canopy shallow and the low forks open at each distance', () => {
   for (const level of [0, 1, 2] as const) {
-    const g = LOOKS.monkeypod.grow(level).done(), { position, leaf } = g.attributes;
+    const body = LOOKS.monkeypod.grow(level), { position, leaf } = body.done().attributes;
+    expect(body.tris).toBeLessThanOrEqual([8500, 1484, 746][level]);
     let low = Infinity, high = 0, wide = 0;
     for (let i = 0; i < position.count; i++) if (!leaf.getW(i)) {
       low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
       wide = Math.max(wide, Math.hypot(position.getX(i), position.getZ(i)));
     }
     expect(low).toBeGreaterThan(7.5);
+    expect(high).toBeCloseTo(14, 0);
+    expect(wide).toBeCloseTo(11, 0);
     expect((high - low) / (wide * 2)).toBeCloseTo(0.25, 1);
   }
 });
@@ -67,8 +154,9 @@ it('checks the pavement and walls in the next cell before spreading a crown', as
   walls.add(0, 30, 0, 30, 30, 2);
   const world = Object.assign(Object.create(World.prototype), { surface: () => 'open', around: () => [{ walls, data: { firm: 4, solid } }], still: new Cells(24), bodies: [] });
   const at = (x: number) => tree(honolulu, 0, 2, 0, TREE.leaf, undefined, 0, 0, () => world.roomForTree(x, 15)).name;
-  expect(at(20)).toBe('ficus');
-  expect(at(15)).toBe('monkeypod');
+  expect(at(24)).toBe('ficus');
+  expect(at(20)).toBe('mango');
+  expect(at(-5)).toBe('monkeypod');
   world.surface = () => 'walk';
   expect(at(15)).toBe('ficus');
 });
