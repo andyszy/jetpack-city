@@ -40,8 +40,9 @@ function guess(kind: number, size: number, sort: number, turn: number, region: R
     return [name, LOOKS[name].high * size];
   }
   if (kind === TREE.leaf && y < 1500 && (turn * 53) % 1 < region.tropic) {
-    if (region.dry <= 0.6 && size >= 1.5 && (turn * 97) % 1 < 0.38) return ['monkeypod', Math.min(14, 8.2 * size)];
-    return [pick(['ficus', 'round', 'ficus', 'airy', 'ficus', 'madrona', 'ficus'], sort), 7.4 * size];
+    // Unlike a row of street trees, a park has many kinds growing side by side.
+    if (region.dry <= 0.6 && size >= 1.5 && (turn * 107) % 1 < 1 / 3) return ['monkeypod', Math.min(14, 8.2 * size)];
+    return [pick(['ficus', 'round', 'airy', 'madrona'], (turn * 97) % 1), 7.4 * size];
   }
   // Between the firs of the northwest it is bigleaf maples and alders that grow by themselves.
   if (kind === TREE.leaf && region.conifer > 0.3 && !region.europe) return [pick(['bigleaf', 'airy', 'bigleaf', 'maple', 'round', 'bigleaf', 'airy', 'cherry'], sort), 7.4 * size];

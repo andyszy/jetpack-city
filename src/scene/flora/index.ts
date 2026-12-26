@@ -8,7 +8,7 @@ import { place } from '../many';
 import { world as shared } from '../materials';
 import { once, small } from '../pack';
 import { Far } from './far';
-import { EVEN, type Level, type LookName, LOOKS, NAMES } from './grow';
+import { EVEN, type Level, type LookName, LOOKS, NAMES, palmPage } from './grow';
 import { type Dress, dress } from './kinds';
 import { barkSkin, leafSkin, pictures, shadeOf } from './skin';
 
@@ -22,7 +22,7 @@ const stock = once<Stock>(async () => {
   const p = await pictures(), shapes: THREE.BufferGeometry[][] = [];
   for (const n of NAMES) { const l: THREE.BufferGeometry[] = []; for (const level of [0, 1, 2] as Level[]) { l.push(LOOKS[n].grow(level).done()); await breath(); } shapes.push(l); }
   const leaves = leafSkin(p), palms = leafSkin(p.palms), shade = shadeOf(p), palmShade = shadeOf(p.palms);
-  return { shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [LOOKS[n].palm ? palms : leaves, barkSkin(p, LOOKS[n])]), shade: NAMES.map((n) => LOOKS[n].palm ? palmShade : shade), ready: false };
+  return { shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [palmPage(n) ? palms : leaves, barkSkin(p, LOOKS[n])]), shade: NAMES.map((n) => palmPage(n) ? palmShade : shade), ready: false };
 }, plan.trees);
 
 /** The same shape for many plants. Only what is new goes to the graphics card. */

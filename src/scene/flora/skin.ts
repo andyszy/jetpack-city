@@ -20,13 +20,13 @@ interface Page { cards: THREE.Texture; slopes: THREE.Texture }
 export interface Pictures extends Page { palms: Page; bark: THREE.DataArrayTexture }
 export async function pictures(): Promise<Pictures> {
   const tiny = small(), part = tiny ? 256 : 512;
-  const page = async (colour: string, normal: string, size: number) => {
-    const flat = (url: string) => sheet(url, tiny ? [size, size] : undefined);
+  const page = async (colour: string, normal: string, size: [number, number]) => {
+    const flat = (url: string) => sheet(url, tiny ? size : undefined);
     const [cards, slopes] = await Promise.all([flat(colour), flat(normal)]);
     slopes.colorSpace = THREE.NoColorSpace;
     return { cards, slopes };
   };
-  const [leaves, palms, c, n] = await Promise.all([page(cardsC, cardsN, 1024), page(palmsC, palmsN, 512), sheet(barkC, [part, part * BARKS]), sheet(barkN, [part, part * BARKS])]);
+  const [leaves, palms, c, n] = await Promise.all([page(cardsC, cardsN, [1024, 1024]), page(palmsC, palmsN, [512, 672]), sheet(barkC, [part, part * BARKS]), sheet(barkN, [part, part * BARKS])]);
   const g = new OffscreenCanvas(part, part * BARKS).getContext('2d', { willReadFrequently: true })!, all = new Uint8Array(part * part * 4 * BARKS * 2);
   for (const [k, t] of [c, n].entries()) { g.drawImage(t.image as ImageBitmap, 0, 0); all.set(g.getImageData(0, 0, part, part * BARKS).data, k * part * part * 4 * BARKS); t.dispose(); }
   const bark = new THREE.DataArrayTexture(all, part, part, BARKS * 2);

@@ -1,7 +1,7 @@
 import { Color } from 'three';
 import { expect, it, vi } from 'vitest';
 import { Flora } from '../src/scene/flora';
-import { NAMES } from '../src/scene/flora/grow';
+import { LOOKS, NAMES } from '../src/scene/flora/grow';
 import { dress } from '../src/scene/flora/kinds';
 import { type Region, regionFor } from '../src/shared/region';
 import { TREE } from '../src/shared/types';
@@ -25,7 +25,29 @@ it('fades on both sides of the tropics', () => {
     expect(tree(r, 0, 1).name).toBe('ficus');
   }
   expect(tree(miami, 0.006).name).toBe('airy');
-  expect(tree({ ...singapore, fall: 1 }, 0.0015).tint).toEqual(tree(singapore, 0.0015).tint);
+  expect(tree({ ...singapore, fall: 1 }, 0.004).tint).toEqual(tree(singapore, 0.004).tint);
+});
+
+it('mixes rain trees with other crowns even within one park grove', () => {
+  const grove = Array.from({ length: 300 }, (_, i) => tree(honolulu, i * 2.39996 % 6.28).name);
+  const rain = grove.filter((n) => n === 'monkeypod').length;
+  expect(rain).toBeGreaterThan(85);
+  expect(rain).toBeLessThan(115);
+  expect(grove.filter((n) => n === 'ficus').length).toBeLessThan(rain);
+  expect(new Set(grove).size).toBeGreaterThan(3);
+});
+
+it('keeps the rain tree canopy shallow and the low forks open at each distance', () => {
+  for (const level of [0, 1, 2] as const) {
+    const g = LOOKS.monkeypod.grow(level).done(), { position, leaf } = g.attributes;
+    let low = Infinity, high = 0, wide = 0;
+    for (let i = 0; i < position.count; i++) if (!leaf.getW(i)) {
+      low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
+      wide = Math.max(wide, Math.hypot(position.getX(i), position.getZ(i)));
+    }
+    expect(low).toBeGreaterThan(7.5);
+    expect((high - low) / (wide * 2)).toBeCloseTo(0.25, 1);
+  }
 });
 
 it('keeps rain trees out of the mountains, desert and narrow gaps', () => {

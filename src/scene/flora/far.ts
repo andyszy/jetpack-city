@@ -6,7 +6,7 @@ import { back, moving } from '../film/marks';
 import { LIT } from '../light';
 import { world as shared } from '../materials';
 import { small } from '../pack';
-import { LOOKS, NAMES } from './grow';
+import { LOOKS, NAMES, palmPage } from './grow';
 import { AGAINST, HOLES, type Pictures, SWAP, TONE, WOOD } from './skin';
 
 /** Far away a plant is a picture of itself on a card that turns towards you. It is taken here from the full plant: from so many sides, from the ground and from above, with colour and the way each point faces, so that the light on it is the same as on the plant. */
@@ -87,7 +87,7 @@ export class Far {
   /** Takes the pictures of one plant. g: its fullest shape. */
   take(r: THREE.WebGLRenderer, k: number, g: THREE.BufferGeometry) {
     const look = LOOKS[NAMES[k]], [w, ...h] = half(k), mesh = new THREE.Mesh(g, this.shot), scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(), was = { to: r.getRenderTarget(), auto: r.autoClear, colour: r.getClearColor(new THREE.Color()), alpha: r.getClearAlpha(), shadow: r.shadowMap.autoUpdate };
-    const page = look.palm ? this.p.palms : this.p;
+    const page = palmPage(NAMES[k]) ? this.p.palms : this.p;
     this.shot.uniforms.uCards.value = page.cards; this.shot.uniforms.uSlopes.value = page.slopes;
     (this.shot.uniforms.uWood.value as THREE.Color).set(look.wood ?? 0xffffff); this.shot.uniforms.uPeel.value.set(...(look.peel ?? [0, 0, 0, 0]));
     mesh.frustumCulled = false; scene.add(mesh);

@@ -95,14 +95,16 @@ export function broadleaf(f: Broad, level: Level): Body {
 
 function sprays(b: Body, f: Pick<Broad, 'high' | 'bare' | 'wide' | 'sprays' | 'cards' | 'spray' | 'form' | 'hang'>, level: Level, r: ReturnType<typeof dice>, heart: THREE.Vector3, bunches: { at: THREE.Vector3; size: number }[], umbrella = false) {
   const crown = f.high - f.bare, up = V(0, 1);
-  const keep = (umbrella ? [1, 4.2, 11.5] : [1, 4.6, 14.5])[level], fat = (umbrella ? [1, 1.8, 2.35] : [1, 1.85, 2.65])[level], total = f.sprays;
+  const keep = (umbrella ? [1, 4.2, 10.5] : [1, 4.6, 14.5])[level], fat = (umbrella ? [1, 1.8, 2.22] : [1, 1.85, 2.65])[level], total = f.sprays;
   for (const [i, c] of bunches.entries()) {
     const beat = (i * 0.618) % 1, away = c.at.clone().sub(heart); away.y *= 1.1; away.normalize();
     for (let k = 0; k < total; k++) {
       // Around the bunch, more of them on its outer side.
       const lat = 1 - (2 * (k + 0.5)) / total, a = k * 2.39996 + i, q = Math.sqrt(1 - lat * lat), d = V(Math.cos(a) * q, lat, Math.sin(a) * q).addScaledVector(away, 0.45).add(V(r(-0.3, 0.3), r(-0.3, 0.3) - f.hang * 0.45, r(-0.3, 0.3))).normalize(), size = f.spray * r(0.75, 1.2), start = r(0.02, 0.42), card = f.cards[Math.floor(r() * f.cards.length)], tw = V(r(-1, 1), r(-1, 1), r(-1, 1)), dark = r(0.9, 1.08);
       if (level && k % keep >= 1) continue;
-      const S = size * fat, p = c.at.clone().addScaledVector(d, c.size * start - S * [0, 0.25, 0.4][level]), wide = d.clone().cross(tw).normalize().multiplyScalar(S * 0.5), along = d.clone().multiplyScalar(S), mid = p.clone().addScaledVector(along, 0.62);
+      const S = size * fat, wide = d.clone().cross(tw).normalize().multiplyScalar(S * 0.5);
+      if (umbrella) { d.y *= [0.74, 0.61, 0.55][level]; wide.y *= 0.7; }
+      const p = c.at.clone().addScaledVector(d, c.size * start - S * [0, 0.25, 0.4][level]), along = d.clone().multiplyScalar(S), mid = p.clone().addScaledVector(along, 0.62);
       const rim = mid.clone().sub(heart), hull = Math.min(1.1, Math.hypot(rim.x, rim.z) / (f.wide * f.form(Math.min(0.98, Math.max(0.02, (mid.y - f.bare) / crown))) + 0.01)), deep = Math.max(hull ** 1.6, Math.max(0, (mid.y - f.bare) / crown - 0.55) * 2);
       const light = Math.min(1, (0.2 + 0.62 * Math.min(1, deep) + 0.26 * Math.max(-0.5, d.y) + 0.12 * Math.max(0, d.dot(away))) * dark), n = away.clone().multiplyScalar(0.62).addScaledVector(d, 0.7).addScaledVector(up, 0.22).normalize();
       b.hold = p;
@@ -143,25 +145,32 @@ const B = (f: Omit<Broad, 'seed'> & { seed?: number }, more: Omit<Look, 'high' |
 const fir = { bark: BARK.fir, boughs: [CARD.firA, CARD.firB], hang: CARD.firSide, sag: 0.45, lift: 0.5, flat: 0.56, skirt: 0.3 }, big = [CARD.bigA, CARD.bigB], lobed = [CARD.lobedA, CARD.lobedB], oval = [CARD.ovalA, CARD.ovalB];
 const FIR = [0x36482b, 0x3c4e2c, 0x33442b, 0x40542f], YELLOW = [0x9c7420, 0x8f691e, 0xa57f2a, 0x826425], ORANGE = [0x7c4d27, 0x84592a, 0x704426], RED = [0x6e3727, 0x7b412b, 0x60352a];
 
-/** Seven low forks. Each carries a little of the high middle and a broad, lower piece of the rim. */
+/** Seven low forks spread out under a shallow dome. */
 function rainTree(level: Level): Body {
   const b = new Body(), r = dice(76), bunches = [], bark = BARK.rough;
   const at = (a: number, d: number, y: number) => V(Math.cos(a) * d, y, Math.sin(a) * d);
   b.tube([V(0, -0.5), V(0, 0.18), V(-0.08, 1.2), V(0.06, 2.55), V(0.18, 3.65)], (t) => 0.6 - 0.22 * t, [14, 7, 4][level], bark, { flare: 0.78, around: 3, foot: 0.56 });
   for (let i = 0; i < 7; i++) {
     const a = i * 2.39996 + r(-0.14, 0.14), y = 2.4 + i * 0.18, lift = r(-0.75, 0.75);
-    const root = V(0.12, y), elbow = at(a + r(-0.19, 0.19), 2.38, 5.2 + lift), tip = at(a, 5.45, 7.3 + lift);
+    const root = V(0.12, y), elbow = at(a + r(-0.19, 0.19), 2.38, 5.2 + lift), tip = at(a, 5.45, 7.65 + lift);
     const limb = [root, at(a + 0.13, 0.88, y + 1.08), elbow, at(a - 0.06, 4.4, 6.2 + lift), tip];
-    b.tube(level === 2 ? [root, elbow, tip] : limb, (t) => 0.32 - 0.2 * t, [8, 5, 3][level], bark, { light: 0.54 });
+    b.tube(level === 2 ? [root, elbow, tip] : limb, (t) => 0.32 - 0.16 * t, [8, 5, 3][level], bark, { light: 0.54 });
+    // Neighbouring sprays share a bough until just below the canopy.
+    let fork = tip;
     for (let j = 0; j < 7; j++) {
       const outer = j < 4, d = (outer ? 8.25 : j < 6 ? 5.3 : 2.4) + r(-0.64, 0.64), angle = a + (outer ? (j - 1.5) * 0.22 : (j - 5) * 0.52 + 0.24) + r(-0.09, 0.09);
-      const end = at(angle, d, 11.8 - d * d * 0.046 + r(-0.7, 0.7) + lift * 0.55), from = outer ? tip : elbow;
+      const end = at(angle, d, 12.15 - d * d * 0.015 + r(-0.34, 0.34) + lift * 0.3), from = outer ? tip : elbow;
       bunches.push({ at: end, size: r(1.65, 2.15) });
-      const fork = from.clone().lerp(end, 0.55).add(at(angle + 1.57, r(-0.48, 0.48), -0.38));
-      if (level < 2 || j === 1 || j === 4 || j === 6) b.tube(level ? [from, end] : [from, fork, end], (t) => (0.123 - t * 0.089) * (level ? 1.16 : 1), level ? 3 : 5, bark, { light: 0.42 });
+      const twist = r(-0.72, 0.72);
+      if (j % 2 === 0) {
+        fork = from.clone().lerp(end, 0.58).add(at(angle + 1.57, twist, lift * 0.6));
+        const bend = from.clone().lerp(fork, 0.48).add(at(a, twist * 0.6, -0.33));
+        b.tube(level ? [from, fork] : [from, bend, fork], (t) => 0.158 - 0.07 * t, level ? 3 : 5, bark, { light: 0.48 });
+      }
+      if (level < 2 || j % 2 === 0) b.tube([fork, end], (t) => 0.084 - 0.064 * t, level ? 3 : 4, bark, { light: 0.42 });
     }
   }
-  return sprays(b, { high: 14, wide: 11, bare: 6.5, sprays: 27, cards: oval, spray: 1.78, form: bell(0.35, 0.85), hang: 0.08 }, level, r, V(0, 9.1), bunches, true);
+  return sprays(b, { high: 14, wide: 11, bare: 8.5, sprays: 30, cards: [CARD.compound], spray: 1.78, form: bell(0.35, 0.85), hang: 0.08 }, level, r, V(0, 11.3), bunches, true);
 }
 
 /** All looks. The order counts: far pictures are kept by it. */
@@ -193,15 +202,16 @@ export const LOOKS = {
   spire: F({ high: 7, wide: 1.05, bare: 0.12, girth: 0.09, bark: BARK.cedar, boughs: [CARD.cedar], hang: CARD.cedar, dense: 20, rise: [0.75, 1.15], sag: 0.1, lift: 0.3, flat: 0.62, skirt: 0.3, form: cone(0.6, 0.08), wild: 0.16, seed: 63 }, { tint: [0x3a4e2b, 0x435634] }),
   lawnCedar: F({ high: 12, wide: 3, bare: 0.15, girth: 0.24, bark: BARK.cedar, boughs: [CARD.cedar], hang: CARD.cedar, dense: 15, rise: [-0.12, 0.55], sag: 0.45, lift: 0.7, flat: 0.28, skirt: 0.36, form: cone(0.8, 0.08), wild: 0.2, seed: 66 }, { tint: [0x394929, 0x3e502d, 0x354528] }),
   fern: { high: 0.95, wide: 0.95, grow: (l: Level) => fern(0.95, 0.95, 22, l, 51), tint: [0x334b20, 0x3a5425, 0x2d431d], end: 110 } as Look,
-  coconut: palm('coconut', 6.1, [0x48662b, 0x526b2e, 0x405e28], new THREE.Color(0.89, 1.33, 1.65)),
+  coconut: palm('coconut', 6.1, [0x354d26, 0x3c5329, 0x304822], new THREE.Color(0.89, 1.33, 1.65)),
   royal: palm('royal', 4.1, [0x425e26, 0x496127, 0x395522], new THREE.Color(1.55, 2.2, 2.48)),
-  fan: palm('fan', 2.35, [0x475c2a, 0x4c632e, 0x425932], 0xe2ddce),
-  date: palm('date', 3.8, [0x485e36, 0x50633a, 0x455b34], 0xddc9ae),
+  fan: palm('fan', 2.35, [0x475c2a, 0x4c632e, 0x425932], new THREE.Color(1.64, 2.05, 2.28)),
+  date: palm('date', 3.8, [0x485e36, 0x50633a, 0x455b34], new THREE.Color(2.05, 1.88, 1.62)),
   monkeypod: { high: 14, wide: 11, girth: 0.56, stems: 1, grow: rainTree, tint: [0x3b5322, 0x415b27, 0x475e25], wood: 0xc6b5aa, moss: 0.28 } as Look,
   ficus: B({ high: 11, wide: 4.7, bare: 2.6, girth: 0.35, bark: BARK.smooth, stems: 1, apart: 0.62, limbs: 10, bunches: 44, bunch: 1.35, sprays: 30, cards: [CARD.glossy, ...oval], spray: 1.14, form: bell(0.52, 0.63), hang: 0.27, seed: 77 }, { tint: [0x2c4420, 0x324d21, 0x354c1d], wood: 0xc7c4b6, moss: 0.22 }),
 };
 export type LookName = keyof typeof LOOKS;
 export const NAMES = Object.keys(LOOKS) as LookName[];
+export const palmPage = (n: LookName) => LOOKS[n].palm || n === 'monkeypod';
 /** What makes the three coarser versions look like the first, so that one sees no change: how bright their leaves are, how much sun comes through them, then how much of its shadow the second version and the picture keep. Fewer, larger leaves hide more of the dark inside. Worked out by shots/change.mjs. */
 export const EVEN: Partial<Record<LookName, readonly number[]>> = {
   oldFir: [1.02, 1.07, 1.12, 1, 1, 0.75, 1, 1],

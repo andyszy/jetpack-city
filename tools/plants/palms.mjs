@@ -1,7 +1,7 @@
 // A second page of cards, so none of the first has to be encoded again.
 import { bleed, Card, Sheet } from './draw.mjs';
 
-const page = new Sheet(1024, 1024), grey = { c: { w: 1, h: 1, d: [149, 149, 149] } };
+const page = new Sheet(1024, 1344), grey = { c: { w: 1, h: 1, d: [149, 149, 149] } };
 let seed = 137;
 const roll = (a, b) => a + (b - a) * ((seed = seed * 16807 % 2147483647) / 2147483647);
 
@@ -42,4 +42,27 @@ for (const dry of [false, true]) {
   }
   page.lay(bleed(card.done()), dry ? 512 : 0, 512);
 }
+
+// Monkeypod. Paired pinnae, each with a row of small leaflets on either side.
+const spray = new Card(320, 320, [-6, -165, 330, 165]);
+function twig(x, y, a, length, width, rgb) {
+  const at = (t, w) => [x + length * t * Math.cos(a), y + length * t * Math.sin(a), w];
+  blade(spray, [at(0, width * 0.3), at(0.48, width), at(0.84, width * 0.74), at(1, 0)], rgb, 0.48);
+}
+const stem = [0.86, 0.72, 0.48];
+twig(1, 0, 0, 296, 2.8, stem);
+for (const side of [-1, 1]) for (let i = 0; i < 6; i++) {
+  const x = 34 + i * 40 + roll(-6, 6), a = side * (1.35 - i * 0.14 + roll(-0.12, 0.12)), length = Math.min(roll(100, 135), (295 - x) / Math.cos(a));
+  twig(x, 0, a, length, 1.6, stem);
+  for (let j = 0; j < 5; j++) for (const s of [-1, 1]) {
+    const d = length * (0.16 + j * 0.17), u = x + d * Math.cos(a), v = d * Math.sin(a), b = a + s * roll(0.81, 1.38);
+    const l = roll(23, 35), bright = roll(0.56, 1.29);
+    twig(u, v, b, l, 0.9, stem);
+    for (let k = 0; k < 4; k++) for (const sign of [-1, 1]) {
+      const t = l * (0.18 + k * 0.23), c = bright * roll(0.78, 1.19);
+      twig(u + t * Math.cos(b), v + t * Math.sin(b), b + sign * (1.32 - 0.2 * k), roll(8, 12), roll(2, 3.1), [c * 1.04, c, c * 0.92]);
+    }
+  }
+}
+page.lay(bleed(spray.done()), 0, 1024);
 page.save(`${process.argv[2]}/palms`);
