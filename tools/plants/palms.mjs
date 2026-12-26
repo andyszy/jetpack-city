@@ -1,4 +1,5 @@
 // Drawn cards, separate from the scans.
+import { mango } from '../../src/scene/flora/species/mango.ts';
 import { monkeypod } from '../../src/scene/flora/species/monkeypod.ts';
 import { bleed, Card, Sheet } from './draw.mjs';
 
@@ -7,17 +8,17 @@ let seed = 137;
 const roll = (a, b) => a + (b - a) * ((seed = seed * 16807 % 2147483647) / 2147483647);
 
 /** A blade folded down its centre. The points give the spine and the half widths from root to tip. */
-function blade(card, points, rgb, fold, tilt = 0, wood = false) {
+function blade(card, points, rgb, fold, tilt = 0, wood = false, paint = grey) {
   for (const side of [-1, 1]) {
     const at = [], nor = [], uv = [], idx = [];
-    for (const [i, [x, y, w]] of points.entries()) {
+    for (const [i, [x, y, w, z = 0]] of points.entries()) {
       const a = points[Math.max(0, i - 1)], b = points[Math.min(i + 1, points.length - 1)], turn = Math.atan2(b[1] - a[1], b[0] - a[0]), dx = -Math.sin(turn) * side, dy = Math.cos(turn) * side;
-      at.push([x, y, 0], [x + dx * w, y + dy * w, -1]);
-      for (let j = 0; j < 2; j++) { nor.push(dx * fold + Math.cos(turn) * tilt, dy * fold + Math.sin(turn) * tilt, 1); uv.push(i, j); }
+      at.push([x, y, z], [x + dx * w, y + dy * w, z - 1]);
+      for (let j = 0; j < 2; j++) { nor.push(dx * fold + Math.cos(turn) * tilt, dy * fold + Math.sin(turn) * tilt, 1); uv.push(i / (points.length - 1), j); }
       const k = i * 2;
       if (k) idx.push(k - 2, k - 1, k, k - 1, k, k + 1);
     }
-    card.put({ nor, uv, idx }, grey, (i) => at[i], (x, y, z) => [x, y, z], { rgb: rgb.map((v) => v * (1 + side * 0.18)), wood });
+    card.put({ nor, uv, idx }, paint, (i) => at[i], (x, y, z) => [x, y, z], { rgb: rgb.map((v) => v * (1 + side * 0.18)), wood });
   }
 }
 
@@ -44,35 +45,10 @@ for (const dry of [false, true]) {
   page.lay(bleed(card.done()), dry ? 512 : 0, 512);
 }
 
-// Mango leaves hang in rosettes. A pale rib divides the glossy faces.
-seed = 2071356056; // Its place in the sequence before moving the monkeypod to its own page.
-const stem = [0.86, 0.72, 0.48];
-function rosette(card, x, y, size, young) {
-  for (let j = 0; j < 9; j++) {
-    const a = (j - 4) * 0.42 + roll(-0.19, 0.19), l = size * roll(0.66, 1), w = l * roll(0.065, 0.092), light = roll(0.61, 1.36);
-    const dx = Math.cos(a) * l, dy = Math.sin(a) * l;
-    const at = (t, width) => [x + dx * t + 0.46 * t * t * (l - dx), y + dy * t * (1.27 - 0.52 * t), width];
-    const rgb = young ? [2.05, 0.51, 0.54] : [roll(0.8, 1.12), 1, roll(0.9, 1.22)];
-    blade(card, [at(0, 0.5), at(0.32, w * 0.87), at(0.6, w), at(0.84, w * 0.46), at(1, 0)], rgb.map((v) => v * light), roll(0.25, 0.85));
-    blade(card, [at(0, 0.55), at(0.46, 0.6), at(0.89, 0)], [1.8, young ? 0.74 : 1.47, 0.87], 0.2);
-  }
-}
-for (const young of [false, true]) {
-  const side = young ? 224 : 320, card = new Card(side, side, [0, -160, 320, 160]);
-  blade(card, [[1, 0, 3], [109, 6, 2], [226, 0, 0]], stem, 0.35);
-  for (let i = 0; i < 17; i++) {
-    const x = 57 + i * 12 + roll(-9, 9), y = (i % 2 ? 1 : -1) * (i === 16 ? 2 : i % 4 < 2 ? roll(67, 96) : roll(17, 44));
-    blade(card, [[x * 0.6, 3, 1.8], [x - 18, y * 0.68, 1.2], [x, y, 0.6]], stem, 0.28);
-    rosette(card, x, y, Math.min(71, 310 - x), young);
-  }
-  page.lay(bleed(card.done()), young ? 672 : 336, 1024);
-}
-const inside = new Card(80, 96, [0, 0, 80, 96]);
-for (let i = 0; i < 260; i++) rosette(inside, roll(-26, 80), roll(-20, 116), 22, false);
-page.lay(inside.done(), 936, 1024);
 page.save(`${process.argv[2]}/palms`);
 
 // Monkeypod. A twig forks in the plane of the light. The last leaflets are the largest.
+const stem = [0.86, 0.72, 0.48];
 const f = monkeypod.spray, pod = new Sheet(512 * f.leaves.length, 512), rad = Math.PI / 180;
 const along = ([x, y], a, d, w) => [x + Math.cos(a) * d, y + Math.sin(a) * d, w];
 const pairs = ([lo, hi]) => Math.floor(roll(lo, hi + 1));
@@ -115,3 +91,40 @@ for (const [i, leaves] of f.leaves.entries()) {
   pod.lay(bleed(card.done()), i * 512, 0);
 }
 pod.save(`${process.argv[2]}/monkeypod`);
+
+// Mango. From the midrib to the edge of one face, lighter towards the point.
+const m = mango.spray, ends = new Sheet(512 * m.forks.length, 512);
+const face = { c: { w: 16, h: 16, d: [] } };
+for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+  const c = Math.round(140 + x * 0.55 + Math.max(0, x - 9) * 1.9);
+  face.c.d.push(...(!y && x < 14 ? [207, 190, 144] : [c, c, c]), 255);
+}
+function rosette(card, x, y, angle, young) {
+  const count = young ? m.bronze.leaves : pairs(m.leaves), fan = m.fan[young ? 1 : 0];
+  for (let j = 0; j < count; j++) {
+    const turn = fan * (2 * (j + roll(0.05, 0.95)) / count - 1), a = rad * (angle + turn);
+    const [px, py] = along([x, y], angle * rad, -m.nodes * Math.abs(turn) / fan);
+    const tilt = rad * roll(-m.tilt, m.tilt), bend = rad * roll(...m.arc) * (a > 0 ? -1 : 1);
+    const length = roll(m.length[0], young ? m.bronze.length : m.length[1]), width = roll(m.width[0], young ? m.bronze.width : m.width[1]) * 0.5 * Math.cos(tilt);
+    const reach = Math.min(px - 0.012, length * roll(0.6, 0.98)), depth = roll(2, 32), light = roll(0.4, 1.46) * (Math.abs(turn) < 35 ? 1.12 : 1);
+    const rgb = young ? [1.64, 0.71, 0.74] : [roll(0.78, 1.11), 1, roll(0.83, 1.18)];
+    const points = [0.07, 0.2, 0.68, 0.94, 1, 0.91, 0.67, 0.32, 0].map((w, i) => {
+      const t = i / 8, b = a + (young ? -a * 0.66 : bend * 0.46) * t;
+      return [px + Math.cos(b) * reach * t, py + Math.sin(b) * reach * t, w * width, depth];
+    });
+    blade(card, points, rgb.map((v) => v * light), roll(0.23, 0.71), Math.tan(tilt), false, face);
+  }
+}
+for (const [i, forks] of m.forks.entries()) {
+  seed = 249 + 523 * i;
+  const card = new Card(512, 512, [0, -m.size / 2, m.size, m.size / 2]), [, end, up] = forks.at(-1);
+  const trunk = (x) => [x, up * x / end, m.radius * (1 - 0.72 * x / end)], wood = [0.53, 0.39, 0.22];
+  blade(card, [trunk(0.005), trunk(end)], wood, 0.45, 0, true);
+  for (const [j, [d, x, y, angle]] of forks.entries()) {
+    const node = along([x, y], angle * rad, -m.nodes, 0.002);
+    blade(card, [...(d ? [trunk(d), [(x + d) / 2, y * 0.37, 0.0027]] : []), node, [x, y, 0.0014]], wood, 0.38, 0, true);
+    rosette(card, x, y, angle, i === m.bronze.at[0] && j === m.bronze.at[1]);
+  }
+  ends.lay(bleed(card.done()), i * 512, 0);
+}
+ends.save(`${process.argv[2]}/mango`);

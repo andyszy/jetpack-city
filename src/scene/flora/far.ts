@@ -9,7 +9,7 @@ import { small } from '../pack';
 import { LOOKS, NAMES, pageOf } from './grow';
 import { AGAINST, COVER, HOLES, type Pictures, SWAP, TONE, WOOD } from './skin';
 
-/** Far away a plant is a picture of itself on a card that turns towards you. It is taken here from the full plant: from so many sides, from the ground and from above, with colour and the way each point faces, so that the light on it is the same as on the plant. */
+/** Far away a plant is a picture of itself on a card that turns towards you. It is taken here from so many sides, from the ground and from above, with colour and the way each point faces, so that the light on it is the same as on the plant. */
 const SIDES = 6, RISES = [6, 48], CELL = small() ? 64 : 128, ACROSS = 12;
 const ROWS = Math.ceil((NAMES.length * SIDES * RISES.length) / ACROSS), W = ACROSS * CELL, H = ROWS * CELL;
 const rad = Math.PI / 180;
@@ -52,7 +52,7 @@ export class Far {
 
   constructor(private p: Pictures) {
     this.shot = new THREE.ShaderMaterial({
-      side: THREE.DoubleSide, glslVersion: THREE.GLSL3, uniforms: { uCards: { value: p.leaves.cards }, uSlopes: { value: p.leaves.slopes }, uPod: { value: false }, uBark: { value: p.bark }, uWood: { value: new THREE.Color() }, uPeel: { value: new THREE.Vector4() } },
+      side: THREE.DoubleSide, glslVersion: THREE.GLSL3, uniforms: { uCards: { value: p.leaves.cards }, uSlopes: { value: p.leaves.slopes }, uCut: { value: 0 }, uBark: { value: p.bark }, uWood: { value: new THREE.Color() }, uPeel: { value: new THREE.Vector4() } },
       vertexShader: 'in vec4 leaf; out vec2 vCard; out vec4 vLeaf; out vec3 vTurn; void main() { vCard = uv; vLeaf = leaf; vTurn = normal; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
       fragmentShader: /* glsl */ `
         uniform sampler2D uCards, uSlopes; uniform mediump sampler2DArray uBark; uniform vec3 uWood; uniform vec4 uPeel; in vec2 vCard; in vec4 vLeaf; in vec3 vTurn; layout(location = 0) out vec4 oColour; layout(location = 1) out vec4 oTurn;${TONE}${WOOD}${COVER}
@@ -84,11 +84,11 @@ export class Far {
     return Promise.all([shot, copy]);
   }
 
-  /** Takes the pictures of one plant. g: its fullest shape. */
+  /** Takes the pictures of one plant. */
   take(r: THREE.WebGLRenderer, k: number, g: THREE.BufferGeometry) {
     const look = LOOKS[NAMES[k]], [w, ...h] = half(k), mesh = new THREE.Mesh(g, this.shot), scene = new THREE.Scene(), cam = new THREE.OrthographicCamera(), was = { to: r.getRenderTarget(), auto: r.autoClear, colour: r.getClearColor(new THREE.Color()), alpha: r.getClearAlpha(), shadow: r.shadowMap.autoUpdate };
     const page = this.p[pageOf(NAMES[k])];
-    this.shot.uniforms.uPod.value = page.pod;
+    this.shot.uniforms.uCut.value = page.cut;
     this.shot.uniforms.uCards.value = page.cards; this.shot.uniforms.uSlopes.value = page.slopes;
     (this.shot.uniforms.uWood.value as THREE.Color).set(look.wood ?? 0xffffff); this.shot.uniforms.uPeel.value.set(...(look.peel ?? [0, 0, 0, 0]));
     mesh.frustumCulled = false; scene.add(mesh);

@@ -22,7 +22,7 @@ const stock = once<Stock>(async () => {
   const p = await pictures(), shapes: THREE.BufferGeometry[][] = [];
   for (const n of NAMES) { const l: THREE.BufferGeometry[] = []; for (const level of [0, 1, 2] as Level[]) { l.push(LOOKS[n].grow(level).done()); await breath(); } shapes.push(l); }
   const skin = (page: typeof p.leaves) => ({ leaves: leafSkin(page), shade: shadeOf(page) });
-  const pages = { leaves: skin(p.leaves), palms: skin(p.palms), monkeypod: skin(p.monkeypod) };
+  const pages = { leaves: skin(p.leaves), palms: skin(p.palms), monkeypod: skin(p.monkeypod), mango: skin(p.mango) };
   return { shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [pages[pageOf(n)].leaves, barkSkin(p, LOOKS[n])]), shade: NAMES.map((n) => pages[pageOf(n)].shade), ready: false };
 }, plan.trees);
 
@@ -118,7 +118,7 @@ export function step(k: number, d: Float32Array, i: number, detail: number) {
 }
 const WALK = 12, AFAR = 420;
 /** For each look: how bright the leaves of each version are, how much sun comes through them, and how much of its shadow is there. */
-export const SAME = NAMES.map((n) => { const e = EVEN[n] ?? []; return { bright: [1, e[0] ?? 1, e[1] ?? 1, e[2] ?? 1], thin: [1, e[3] ?? 1, e[4] ?? 1, e[5] ?? 1], shadow: [1, e[6] ?? 1, 0, e[7] ?? 1] }; });
+export const SAME = NAMES.map((n) => { const e = EVEN[n] ?? []; return { bright: [1, e[0] ?? 1, e[1] ?? 1, e[2] ?? 1], thin: [1, e[3] ?? 1, e[4] ?? 1, e[5] ?? 1], shadow: [e[8] ?? 1, e[6] ?? 1, 0, e[7] ?? 1] }; });
 
 export class Flora {
   readonly group = new THREE.Group();
@@ -228,7 +228,7 @@ export class Flora {
         const d = from[k][j], l = casters[d[i + 6]], away = Math.hypot(d[i] - p.x, d[i + 2] - p.z), near = step(1, d, i, this.detail);
         // Single leaves only where the finest map shows them. In the middle one a card will do from a little farther on.
         const h = k < 1 ? l[away < near * 0.65 && !l[0].full ? 0 : 1] : k < 2 && away < near * 1.2 ? l[1] : null;
-        if (h && !h.full) { h.add(d, i, h === l[0] ? 1 : SAME[d[i + 6]].shadow[1], 0); cards_.push([d, i]); if (h === l[0]) leafy.push([d, i]); } else if (k < 2) { if (!dark.full) dark.add(d, i, SAME[d[i + 6]].shadow[3], d[i + 6]); } else cards_.push([d, i]);
+        if (h && !h.full) { h.add(d, i, SAME[d[i + 6]].shadow[h === l[0] ? 0 : 1], 0); cards_.push([d, i]); if (h === l[0]) leafy.push([d, i]); } else if (k < 2) { if (!dark.full) dark.add(d, i, SAME[d[i + 6]].shadow[3], d[i + 6]); } else cards_.push([d, i]);
       });
       for (const l of casters) { l[0].upTo[k] = k ? 0 : l[0].n; l[1].upTo[k] = k < 2 ? l[1].n : 0; }
       // Those with every leaf in the finest map have fewer in the middle one.
@@ -289,7 +289,8 @@ export class Flora {
       s.warm ??= s.far.prepare(r, s.shapes[0][0]).catch(() => {}).then(() => { s.taken = 0; s.warm = undefined; });
       return;
     }
-    if (s.taken < NAMES.length) { s.far.take(r, s.taken, s.shapes[s.taken][0]); s.taken++; return; }
+    // At picture scale the mango's finer twigs would close the holes between bunches.
+    if (s.taken < NAMES.length) { s.far.take(r, s.taken, s.shapes[s.taken][s.taken === mango ? 2 : 0]); s.taken++; return; }
     if (s.warm) return;
     s.far.done();
     let top: THREE.Object3D = this.group;

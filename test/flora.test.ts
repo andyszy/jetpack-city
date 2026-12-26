@@ -1,4 +1,4 @@
-import { Color } from 'three';
+import { type BufferGeometry, Color } from 'three';
 import { expect, it, vi } from 'vitest';
 import { Flora, step, understorey } from '../src/scene/flora';
 import { LOOKS, NAMES } from '../src/scene/flora/grow';
@@ -86,18 +86,33 @@ it('keeps Seattle planting byte for byte with and without a photo', () => {
   expect(checksum(false)).toBe(4086106482);
 });
 
-it('keeps a broad low skirt on the mango without exceeding the bigleaf budget', () => {
+// Recover the length of the uncut square from each edge. Three squares across the page.
+function sprayLengths(g: BufferGeometry) {
+  const { position, uv } = g.attributes, index = g.index!;
+  let shortest = Infinity, longest = 0;
+  for (let i = 0; i < g.groups[0].count; i++) {
+    const a = index.getX(i), b = index.getX(i % 3 === 2 ? i - 2 : i + 1);
+    const d = Math.hypot(position.getX(a) - position.getX(b), position.getY(a) - position.getY(b), position.getZ(a) - position.getZ(b));
+    const length = d / Math.hypot(3 * (uv.getX(a) - uv.getX(b)), uv.getY(a) - uv.getY(b));
+    shortest = Math.min(shortest, length); longest = Math.max(longest, length);
+  }
+  return { shortest, longest };
+}
+
+it('keeps the mango broad and low with short sprays at each distance', () => {
   for (const level of [0, 1, 2] as const) {
-    const body = LOOKS.mango.grow(level), { position, leaf } = body.done().attributes;
-    expect(body.tris).toBeLessThanOrEqual(LOOKS.bigleaf.grow(level).tris);
-    let low = Infinity, high = 0, left = Infinity, right = -Infinity;
+    const body = LOOKS.mango.grow(level), g = body.done(), { position, leaf } = g.attributes;
+    expect(body.tris).toBeLessThanOrEqual([26000, 9500, 3200][level]);
+    expect(sprayLengths(g).longest).toBeLessThanOrEqual([1.1, 1.45, 1.95][level]);
+    let low = Infinity, high = 0, wide = 0, left = Infinity, right = -Infinity;
     for (let i = 0; i < position.count; i++) if (!leaf.getW(i)) {
       low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
+      wide = Math.max(wide, Math.hypot(position.getX(i), position.getZ(i)));
       left = Math.min(left, position.getX(i)); right = Math.max(right, position.getX(i));
     }
-    expect(low).toBeGreaterThan(1);
-    expect(low).toBeLessThan(3);
-    expect(high).toBeGreaterThan(14);
+    expect(low).toBeCloseTo(3, 0);
+    expect(high).toBeCloseTo(15, 0);
+    expect(wide).toBeCloseTo(8.5, 0);
     expect(right - left).toBeGreaterThan(high * 0.98);
   }
 });
@@ -123,21 +138,14 @@ it('keeps palms out of a broad crown in the next block in either order', () => {
 
 it('keeps the rain tree canopy shallow and the low forks open at each distance', () => {
   for (const level of [0, 1, 2] as const) {
-    const body = LOOKS.monkeypod.grow(level), g = body.done(), { position, leaf, uv } = g.attributes;
+    const body = LOOKS.monkeypod.grow(level), g = body.done(), { position, leaf } = g.attributes;
     expect(body.tris).toBeLessThanOrEqual([24000, 9000, 3000][level]);
-    let low = Infinity, high = 0, wide = 0, shortest = Infinity, longest = 0;
+    let low = Infinity, high = 0, wide = 0;
     for (let i = 0; i < position.count; i++) if (!leaf.getW(i)) {
       low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
       wide = Math.max(wide, Math.hypot(position.getX(i), position.getZ(i)));
     }
-    // Recover the length of the uncut square from each edge. Three squares across the page.
-    const index = g.index!;
-    for (let i = 0; i < g.groups[0].count; i++) {
-      const a = index.getX(i), b = index.getX(i % 3 === 2 ? i - 2 : i + 1);
-      const d = Math.hypot(position.getX(a) - position.getX(b), position.getY(a) - position.getY(b), position.getZ(a) - position.getZ(b));
-      const length = d / Math.hypot(3 * (uv.getX(a) - uv.getX(b)), uv.getY(a) - uv.getY(b));
-      shortest = Math.min(shortest, length); longest = Math.max(longest, length);
-    }
+    const { shortest, longest } = sprayLengths(g);
     expect(shortest).toBeGreaterThanOrEqual(0.7);
     expect(longest).toBeLessThanOrEqual([1.1, 1.4, 1.9][level]);
     expect(low).toBeGreaterThan(7.5);
@@ -147,13 +155,17 @@ it('keeps the rain tree canopy shallow and the low forks open at each distance',
   }
 });
 
-it('chooses the rain tree by apparent crown width without moving the other steps', () => {
+it('chooses the rain tree and mango by apparent crown width without moving the other steps', () => {
   const d = new Float32Array(18);
   d[5] = 1; d[6] = NAMES.indexOf('monkeypod'); d[12] = 16.5;
   const steps = () => [0, 1, 2].map((k) => Math.round(step(k, d, 0, 1)));
   expect(steps()).toEqual([70, 141, 198]);
   d[5] = 0.5;
   expect(steps()).toEqual([35, 70, 99]);
+  d[6] = NAMES.indexOf('mango');
+  expect(steps()).toEqual([27, 51, 77]);
+  d[5] = 1;
+  expect(steps()).toEqual([54, 102, 153]);
   d[6] = NAMES.indexOf('round'); d[12] = 12;
   expect(steps()).toEqual([25, 53, 84]);
   d[12] = 44;
@@ -163,13 +175,13 @@ it('chooses the rain tree by apparent crown width without moving the other steps
 it('keeps the geometry and card coordinates of all other looks byte for byte', () => {
   for (const level of [0, 1, 2] as const) {
     let h = 2166136261;
-    for (const name of NAMES) if (name !== 'monkeypod') {
+    for (const name of NAMES) if (name !== 'mango') {
       const g = LOOKS[name].grow(level).done();
       for (const a of [...Object.values(g.attributes), g.index!]) {
         for (const byte of new Uint8Array(a.array.buffer)) h = Math.imul(h ^ byte, 16777619) >>> 0;
       }
     }
-    expect(h).toBe([2419707492, 2390244727, 3595463616][level]);
+    expect(h).toBe([3681708395, 2569992574, 2620751662][level]);
   }
 });
 
