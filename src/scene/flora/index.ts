@@ -125,6 +125,7 @@ export class Flora {
   /** The simple trees are no longer needed. */ there = false;
   private s?: Stock; private stop: () => void; private cards!: Herd; private near!: Herd; /** Cards that throw the shadows of trees far off. */ private dark!: Herd; private levels: Herd[][] = []; private casters: Herd[][] = [];
   private coats = new WeakMap<Float32Array, Float32Array>();
+  /** Where in its coat each tree of a list is, or -1. */ private rows = new WeakMap<Float32Array, Int32Array>();
   private edges = new WeakMap<Float32Array, number>();
   /** Plants that may change their version before the next update: the list each is in, and its place there. */ private lists: Float32Array[] = []; private spots: number[] = []; private some = 0;
   /** Less in thick woods, so that the number of leaves stays about the same. */ private detail = small() ? 0.6 : 1;
@@ -157,7 +158,7 @@ export class Flora {
   private coat(a: Float32Array, wide: number, garden: boolean, species?: readonly string[]): Float32Array {
     const have = this.coats.get(a);
     if (have) return have;
-    const out = new Float32Array((a.length / wide) * N), d: Dress = { look: 0, high: 0, wide: 0, tint: new THREE.Color(), moss: 0 };
+    const out = new Float32Array((a.length / wide) * N), d: Dress = { look: 0, high: 0, wide: 0, tint: new THREE.Color(), moss: 0 }, rows = new Int32Array(garden ? 0 : a.length / wide).fill(-1);
     let o = 0;
     for (let i = 0; i < a.length; i += wide) {
       const x = a[i], z = a[i + 2]; let turn = a[i + 5];
@@ -176,17 +177,27 @@ export class Flora {
       const l = LOOKS[NAMES[d.look]], own = !garden && wide > 6 && a[i + 6] >= 0 && a[i + 9] > 0 && l.girth ? a[i + 9] / 2 / Math.sqrt(l.stems!) / (d.wide / l.wide) : 0;
       // Within reason: boughs and roots are made for the trunk of the model.
       const thicker = own ? Math.min(1.7, Math.max(0.6, own / l.girth!)) * l.girth! - l.girth! : 0;
+      if (!garden) rows[i / wide] = o;
       out.set([x, a[i + 1] - (garden ? 0 : 0.06), z, turn, d.high / l.high, d.wide / l.wide, d.look, d.tint.r, d.tint.g, d.tint.b, d.moss, (Math.abs(x * 3.17 + z * 5.71) + turn) % 1, Math.max(d.high, d.wide * 1.5), 0, 0, 0, 0, thicker], o); o += N;
     }
     const cut = out.slice(0, o);
-    this.coats.set(a, cut);
+    this.coats.set(a, cut); this.rows.set(a, rows);
     return cut;
+  }
+
+  /** Height and crown radius of the scanned broad tree that will take the place of tree i, in metres, so that the simple one there until then has the same. Nothing for palms and what is not known yet. */
+  stand(a: Float32Array, i: number, wide: number): [high: number, wide: number] | undefined {
+    const d = this.coats.get(a), o = this.rows.get(a)?.[i / wide] ?? -1;
+    if (!d || o < 0) return;
+    const l = LOOKS[NAMES[d[o + 6]]];
+    return l.palm ? undefined : [d[o + 4] * l.high, d[o + 5] * l.wide];
   }
 
   /** Sorts all plants around p anew. trees, yard: blocks of them, the nearest first. wide: how many numbers a tree has there. */
   sort(p: THREE.Vector3, high: boolean, trees: [number, Float32Array][], yard: [number, Float32Array][], reach: number, wide = 6, species?: readonly string[]) {
-    if (!this.on) return;
+    // Before the scanned plants are ready too: the simple ones take their shape from here.
     if (this.region.tropic && this.region.dry <= 0.6 && trees.some(([, a]) => !this.coats.has(a))) understorey(trees.map(([, a]) => this.coat(a, wide, false, species)));
+    if (!this.on) return;
     const { cards, casters } = this, walk = high ? 60 : WALK, m = lit.all, R = LIT.right * 4, U = LIT.up * 4, S = LIT.sun * 4, throwers: number[][] = [[], [], []], from: Float32Array[][] = [[], [], []];
     const pa = p.x * m[R] + p.y * m[R + 1] + p.z * m[R + 2], pb = p.x * m[U] + p.y * m[U + 1] + p.z * m[U + 2], pd = p.x * m[S] + p.y * m[S + 1] + p.z * m[S + 2];
     let close = 0, far = 0;
