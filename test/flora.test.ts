@@ -1,7 +1,7 @@
 import { type BufferGeometry, Color } from 'three';
 import { expect, it, vi } from 'vitest';
 import { Flora, step, understorey } from '../src/scene/flora';
-import { EVEN, LOOKS, NAMES, pageOf } from '../src/scene/flora/grow';
+import { EVEN, LOOKS, type LookName, NAMES, pageOf } from '../src/scene/flora/grow';
 import { dress } from '../src/scene/flora/kinds';
 import { type Region, regionFor } from '../src/shared/region';
 import { TREE } from '../src/shared/types';
@@ -153,6 +153,24 @@ it('keeps palms out of a broad crown in the next block in either order', () => {
     understorey([closer, ...row]);
     expect(NAMES[near[6]]).toBe('royal');
   }
+});
+
+it('gives broad crowns room, keeps the fullest whichever block comes first, and gives a tree back when its neighbour goes', () => {
+  const at = (x: number, wide: number, name: LookName = 'mango') => { const d = new Float32Array(18); d.set([x, 0, 0, 0, 1, wide, NAMES.indexOf(name), 0.1, 0.2, 0.3, 0, 0.5, 15, 0, 0, 0, 0, 1.4]); return d; };
+  for (const reverse of [false, true]) {
+    const small = at(100, 0.7), large = at(106, 1), free = at(118, 0.9), row = [small, large, free];
+    understorey(reverse ? [...row].reverse() : row);
+    expect(row.map((d) => NAMES[d[6]])).toEqual(['slip', 'mango', 'mango']);
+    understorey([small, free]);
+    expect(NAMES[small[6]]).toBe('mango');
+    expect(small[5]).toBeCloseTo(0.7); expect(small[17]).toBeCloseTo(1.4);
+  }
+  const pod = at(100, 0.8, 'monkeypod'), full = at(108, 0.95);
+  understorey([pod, full]);
+  expect([pod, full].map((d) => [NAMES[d[6]], d[17] > 0])).toEqual([['slip', false], ['mango', true]]);
+  const maples = [at(100, 1, 'maple'), at(102, 1, 'maple'), at(130, 1)];
+  understorey(maples);
+  expect(maples.map((d) => NAMES[d[6]])).toEqual(['maple', 'maple', 'mango']);
 });
 
 it('keeps the rain tree canopy shallow and the low forks open at each distance', () => {

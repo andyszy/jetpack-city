@@ -64,7 +64,9 @@ const N = 18;
 const mango = NAMES.indexOf('mango'), ficus = NAMES.indexOf('ficus'), rain = NAMES.indexOf('monkeypod'), slip = NAMES.indexOf('slip');
 const replaced = new WeakMap<Float32Array, Map<number, Float32Array>>();
 
-/** Index the whole stand before checking palms, including those in the next block or tile.
+/** Two broad crowns whose trunks are nearer than this share of their radii together have no room for each other. The one nearer its full width stays, whatever its kind, and the other is a young tree below it. */
+export const ROOM = 0.62;
+/** Index the whole stand before checking crowns and palms, including those in the next block or tile.
  * A small tree underneath keeps the trunk the rider can bump into. */
 export function understorey(blocks: Float32Array[]) {
   const crowns = new Map<number, number[]>(), key = (x: number, z: number) => Math.floor(x / 16) * 65536 + Math.floor(z / 16);
@@ -72,15 +74,34 @@ export function understorey(blocks: Float32Array[]) {
   for (const d of blocks) {
     const saved = replaced.get(d);
     if (!saved) continue;
-    for (const [i, palm] of saved) { d.set(palm, i + 4); d[i + 15] = d[i + 16] = 0; }
+    for (const [i, was] of saved) { d.set(was.subarray(0, 9), i + 4); d[i + 17] = was[9]; d[i + 15] = d[i + 16] = 0; }
     saved.clear();
   }
+  const young = (d: Float32Array, i: number) => {
+    let saved = replaced.get(d);
+    if (!saved) replaced.set(d, saved = new Map());
+    saved.set(i, Float32Array.of(...d.subarray(i + 4, i + 13), d[i + 17]));
+    d[i + 6] = slip; d[i + 4] = d[i + 5] = 0.5 + 0.22 * d[i + 11]; d[i + 12] = d[i + 4] * LOOKS.slip.high; d[i + 17] = 0;
+    d[i + 15] = d[i + 16] = 0;
+  };
+  const broad: [d: Float32Array, i: number, r: number][] = [];
   for (const d of blocks) for (let i = 0; i < d.length; i += N) {
     const k = d[i + 6];
-    if (k !== rain && k !== mango) continue;
-    const x = d[i], z = d[i + 2], r = d[i + 5] * LOOKS[NAMES[k]].wide;
-    const id = key(x, z), list = crowns.get(id);
-    if (list) list.push(x, z, r); else crowns.set(id, [x, z, r]);
+    if (k === rain || k === mango || k === ficus) broad.push([d, i, d[i + 5] * LOOKS[NAMES[k]].wide]);
+  }
+  // Then by place, so that the same trees stay whichever tile arrives first.
+  broad.sort(([a, i], [b, j]) => b[j + 5] - a[i + 5] || a[i] - b[j] || a[i + 2] - b[j + 2]);
+  const crowded = (x: number, z: number, r: number) => {
+    for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) {
+      const c = crowns.get(key(x + a, z + b));
+      if (c) for (let i = 0; i < c.length; i += 3) if ((c[i] - x) ** 2 + (c[i + 1] - z) ** 2 < (ROOM * (r + c[i + 2])) ** 2) return true;
+    }
+    return false;
+  };
+  for (const [d, i, r] of broad) {
+    const x = d[i], z = d[i + 2], id = key(x, z), list = crowns.get(id);
+    if (crowded(x, z, r)) young(d, i);
+    else if (list) list.push(x, z, r); else crowns.set(id, [x, z, r]);
   }
   if (!crowns.size) return;
   const inside = (x: number, z: number, trunk: boolean) => {
@@ -101,11 +122,7 @@ export function understorey(blocks: Float32Array[]) {
     const x = d[i], z = d[i + 2], lean = PALMS[TREE.coco].lean * d[i + 5];
     const shade = inside(x, z, true);
     if (shade < 0 || (!shade && (name !== 'coconut' || !inside(x + lean * Math.cos(d[i + 3]), z + lean * Math.sin(d[i + 3]), false)))) continue;
-    let saved = replaced.get(d);
-    if (!saved) replaced.set(d, saved = new Map());
-    saved.set(i, d.slice(i + 4, i + 13));
-    d[i + 6] = slip; d[i + 4] = d[i + 5] = 0.5 + 0.22 * d[i + 11]; d[i + 12] = d[i + 4] * LOOKS.slip.high;
-    d[i + 15] = d[i + 16] = 0;
+    young(d, i);
   }
 }
 /** From so many times its size on a plant is drawn with fewer leaves, with a few large cards, as a picture; but never closer or farther than so many metres. */
