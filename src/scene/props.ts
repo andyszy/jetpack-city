@@ -1,5 +1,6 @@
 import { frost } from './snow';
 import * as THREE from 'three';
+import { datePalm } from '../shared/region';
 import { FORM, SPECIES, speciesOf as numberOf, type Species } from '../shared/species';
 import { PALMS, PLOT, THING, TREE, type TileData } from '../shared/types';
 import type { World } from '../world';
@@ -59,7 +60,7 @@ export class Props {
 
   constructor(private world: World, eye: Eye) {
     const wood = bark(), region = world.region;
-    this.flora = new Flora(region, () => { this.seen = -1; });
+    this.flora = new Flora(region, () => { this.seen = -1; }, (x, z) => world.roomForTree(x, z));
     this.group.add(this.flora.group);
     const leaves = (picture: number) => {
       const m = new THREE.MeshLambertMaterial({ map: PICTURES[picture] ??= leafPicture(picture), alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide }), size = m.map!.userData.size as number;
@@ -77,8 +78,7 @@ export class Props {
       if (region.snow) frost(m, picture === BOUGH ? 'fir' : 'branch');
       return m;
     };
-    // Around the Mediterranean and in Arabia grows the stout date palm, elsewhere the slim one of the tropics.
-    const date = region.europe || (region.dry > 0.6 && region.cc !== 'us');
+    const date = datePalm(region);
     for (const kind of Object.values(TREE)) {
       const k = speciesOf(kind, date), many = kind === TREE.leaf ? 110 : kind === TREE.tall ? 170 : 150;
       const set: Trees = { near: k.near.map((g) => new Many(g.leaves, leaves(k.close), many, true, true)), nearTrunk: k.near.map((g) => new Many(g.wood, wood, many, true)), far: new Many(k.far.leaves, leaves(k.away), 9000, true, true), farTrunk: new Many(region.snow && kind === TREE.leaf ? leafless() : k.far.wood, wood, kind === TREE.leaf ? 9900 : 9000, false) };

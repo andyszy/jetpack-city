@@ -44,6 +44,7 @@ export class Cells {
   get(x: number, z: number): number[] { return this.at.get(Math.floor(x / this.size) * 65536 + Math.floor(z / this.size)) ?? NONE; }
 }
 const NONE: number[] = [];
+const far = (s: ArrayLike<number>, i: number, x: number, z: number, r: number) => { const dx = s[i + 2] - s[i], dz = s[i + 3] - s[i + 1], q = Math.min(1, Math.max(0, ((x - s[i]) * dx + (z - s[i + 1]) * dz) / (dx * dx + dz * dz || 1))), ex = x - s[i] - dx * q, ez = z - s[i + 1] - dz * q; return ex * ex + ez * ez > r * r; };
 /** So many metres below their place the houses begin to grow. */
 const DEEP = 90;
 /** Missing a reservation that arrived after work on this square began. */
@@ -848,16 +849,27 @@ export class World {
     return end < side ? { depth: end, x: fx * e, z: fz * e } : { depth: side, x: -fz * e, z: fx * e };
   }
 
+  /** A rain tree needs open ground. Two 24 m cells each way cover the crown and walls are padded by two metres. */
+  roomForTree(x: number, z: number) {
+    if (this.surface(x, z) !== 'open') return false;
+    const clear = (cells: Cells, s: ArrayLike<number>, end: number) => {
+      for (const a of [x - 12, x + 12]) for (const b of [z - 12, z + 12])
+        for (const i of cells.get(a, b)) if (i < end && !far(s, i, x, z, 13)) return false;
+      return true;
+    };
+    for (const t of this.around(x, z, 60)) if (!clear(t.walls, t.data.solid, t.data.firm)) return false;
+    return clear(this.still, this.bodies, this.bodies.length);
+  }
+
   /** How far one gets on a straight line from a to b, from 0 to 1, before a wall or a parked car comes closer than r. */
   reach(ax: number, az: number, bx: number, bz: number, r: number): number {
     const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.2);
     const free = (k: number) => {
       const x = ax + (bx - ax) * k, z = az + (bz - az) * k;
-      const far = (s: ArrayLike<number>, i: number) => { const dx = s[i + 2] - s[i], dz = s[i + 3] - s[i + 1], q = Math.min(1, Math.max(0, ((x - s[i]) * dx + (z - s[i + 1]) * dz) / (dx * dx + dz * dz || 1))), ex = x - s[i] - dx * q, ez = z - s[i + 1] - dz * q; return ex * ex + ez * ez > r * r; };
       for (const t of this.around(x, z, 60)) for (const i of t.walls.get(x, z)) {
-        if (i >= t.data.fixed ? this.carAt(t.data, i, x, z, r) : (this.parked || i < t.data.firm) && !far(t.data.solid, i)) return false;
+        if (i >= t.data.fixed ? this.carAt(t.data, i, x, z, r) : (this.parked || i < t.data.firm) && !far(t.data.solid, i, x, z, r)) return false;
       }
-      for (const i of this.still.get(x, z)) if (!far(this.bodies, i)) return false;
+      for (const i of this.still.get(x, z)) if (!far(this.bodies, i, x, z, r)) return false;
       return true;
     };
     for (let i = 1; i <= n; i++) if (!free(i / n)) { let a = (i - 1) / n, b = i / n; for (let go = 0; go < 4; go++) { const m = (a + b) / 2; if (free(m)) a = m; else b = m; } return a; }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { plan } from '../../machine';
 import type { Region } from '../../shared/region';
 import { FORM } from '../../shared/species';
-import { PLOT, TREE } from '../../shared/types';
+import { PALMS, PLOT, TREE } from '../../shared/types';
 import { LIT, lit } from '../light';
 import { place } from '../many';
 import { world as shared } from '../materials';
@@ -15,14 +15,14 @@ import { barkSkin, leafSkin, pictures, shadeOf } from './skin';
 // Plants made of scanned leaves, needles and bark. They come after the first ride has begun and take the place of the simple trees in trees.ts.
 // Each has four versions: every leaf, half of them, a few large cards, and a picture of itself.
 
-interface Stock { p: Awaited<ReturnType<typeof pictures>>; shapes: THREE.BufferGeometry[][]; far: Far; taken: number; /** For each of LOOKS: leaves, bark. */ skins: THREE.Material[][]; shade: THREE.Material; warm?: Promise<unknown>; ready: boolean }
+interface Stock { shapes: THREE.BufferGeometry[][]; far: Far; taken: number; /** For each of LOOKS: leaves, bark. */ skins: THREE.Material[][]; shade: THREE.Material[]; warm?: Promise<unknown>; ready: boolean }
 const breath = () => new Promise<void>((ok) => setTimeout(ok, 8));
 /** All that is the same in every city. Grown a little at a time, so that no picture has to wait for it. */
 const stock = once<Stock>(async () => {
   const p = await pictures(), shapes: THREE.BufferGeometry[][] = [];
   for (const n of NAMES) { const l: THREE.BufferGeometry[] = []; for (const level of [0, 1, 2] as Level[]) { l.push(LOOKS[n].grow(level).done()); await breath(); } shapes.push(l); }
-  const leaves = leafSkin(p);
-  return { p, shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [leaves, barkSkin(p, LOOKS[n])]), shade: shadeOf(p), ready: false };
+  const leaves = leafSkin(p), palms = leafSkin(p.palms), shade = shadeOf(p), palmShade = shadeOf(p.palms);
+  return { shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [LOOKS[n].palm ? palms : leaves, barkSkin(p, LOOKS[n])]), shade: NAMES.map((n) => LOOKS[n].palm ? palmShade : shade), ready: false };
 }, plan.trees);
 
 /** The same shape for many plants. Only what is new goes to the graphics card. */
@@ -77,11 +77,11 @@ export class Flora {
   private frustum = new THREE.Frustum(); private m4 = new THREE.Matrix4(); private ball = new THREE.Sphere();
 
   /** again: the trees have to be sorted anew. */
-  constructor(private region: Region, private again: () => void) {
+  constructor(private region: Region, private again: () => void, private room: (x: number, z: number) => boolean) {
     this.stop = stock((s) => {
       this.s = s;
       this.levels = s.shapes.map((l, k) => l.map((g, j) => new Herd(g, s.skins[k], [70, 420, 1500][j])));
-      this.casters = s.shapes.map((l, k) => [1, 2].map((j) => new Herd(l[j], s.skins[k], j === 1 ? 160 : 400, s.shade)));
+      this.casters = s.shapes.map((l, k) => [1, 2].map((j) => new Herd(l[j], s.skins[k], j === 1 ? 160 : 400, s.shade[k])));
       const card = new THREE.PlaneGeometry(2, 2);
       this.cards = new Herd(card, s.far.material, small() ? 9000 : 22000); this.near = new Herd(card, s.far.material, 3000); this.dark = new Herd(card, s.far.material, 8000, s.far.shade);
       this.group.add(this.cards.mesh, this.near.mesh, this.dark.mesh, ...[...this.levels, ...this.casters].flat().map((h) => h.mesh));
@@ -90,7 +90,7 @@ export class Flora {
   }
   get on() { return !!this.s?.ready; }
   /** Whether there is a scanned plant for this kind of TREE. surveyed: somebody has named its species. Then the slim ones are conifers of the north and not those of the Mediterranean. */
-  covers(kind: number, surveyed = false) { return kind === TREE.leaf || kind === TREE.fir || kind === TREE.tall || kind === TREE.pine || (surveyed && kind === TREE.cypress); }
+  covers(kind: number, surveyed = false) { return kind === TREE.leaf || kind === TREE.fir || kind === TREE.tall || kind === TREE.pine || !!PALMS[kind] || (surveyed && kind === TREE.cypress); }
 
   /** How everything in a list looks. It never changes, so it is worked out once. */
   private coat(a: Float32Array, wide: number, garden: boolean, species?: readonly string[]): Float32Array {
@@ -109,7 +109,7 @@ export class Flora {
       } else {
         // A tree that came late grows (sprout.ts), but is the same tree from the start.
         const known = wide > 6 && a[i + 6] >= 0, part = known ? Math.min(1, (a[i + 3] * FORM[a[i + 4]][0]) / a[i + 7]) : 1;
-        if (!dress(d, this.region, a[i + 4], a[i + 3], x, z, turn, species && known ? species[a[i + 6]] : undefined, known ? a[i + 7] : 0, known ? a[i + 8] / part : 0)) continue;
+        if (!dress(d, this.region, a[i + 4], a[i + 3], x, z, turn, species && known ? species[a[i + 6]] : undefined, known ? a[i + 7] : 0, known ? a[i + 8] / part : 0, a[i + 1], this.room)) continue;
         if (part < 0.995) { d.high *= part; d.wide *= part; }
       }
       const l = LOOKS[NAMES[d.look]], own = !garden && wide > 6 && a[i + 6] >= 0 && a[i + 9] > 0 && l.girth ? a[i + 9] / 2 / Math.sqrt(l.stems!) / (d.wide / l.wide) : 0;
@@ -232,10 +232,10 @@ export class Flora {
     const scene = top as THREE.Scene, fog = scene.fog;
     scene.fog = null;
     try {
-      for (const [mesh, shade] of [[this.cards.mesh, s.far.shade], [this.levels[0][0].mesh, s.shade]] as const) {
+      for (const [mesh, shade] of [[this.cards.mesh, s.far.shade], [this.levels[0][0].mesh, s.shade[0]]] as const) {
         const sample = new Herd(mesh.geometry, shade, 1).mesh;
         shade.alphaTest = .5; r.compile(sample, camera, scene);
-        if (shade === s.shade) { shade.alphaTest = 0; r.compile(sample, camera, scene); }
+        if (shade === s.shade[0]) { shade.alphaTest = 0; r.compile(sample, camera, scene); }
       }
     } finally { scene.fog = fog; }
     s.warm = r.compileAsync(some, camera, scene).catch(() => {}).then(() => { to.dispose(); if (s.taken === NAMES.length) { s.ready = true; this.again(); } });

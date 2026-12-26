@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BARK, Body, CARD, dice, type Rect, V } from './body';
+import { palm } from './palms';
 
 /** How much of a plant is there: every leaf, what one sees from across the street, or from the next block. */
 export type Level = 0 | 1 | 2;
@@ -62,7 +63,7 @@ export interface Broad {
   cards: Rect[]; /** Size of a spray. */ spray: number; /** Radius of the crown at a part of its height. */ form: (t: number) => number; /** 1: sprays hang down, -1: they point up. */ hang: number; seed: number;
 }
 export function broadleaf(f: Broad, level: Level): Body {
-  const b = new Body(), r = dice(f.seed), crown = f.high - f.bare, heart = V(0, f.bare + crown * 0.42), up = V(0, 1);
+  const b = new Body(), r = dice(f.seed), crown = f.high - f.bare, heart = V(0, f.bare + crown * 0.42);
   // Where the bunches are: near the outside of the crown, evenly around, with air between them.
   const bunches: { at: THREE.Vector3; size: number; stem: number; far: number }[] = [];
   for (let i = 0; i < f.bunches; i++) {
@@ -89,9 +90,14 @@ export function broadleaf(f: Broad, level: Level): Body {
     b.tube(path, (t) => w * (1 - t * 0.62), level === 0 ? (big ? 7 : 5) : 3, f.bark, { sway: [0, 0.25], beat, light: 0.55, up: 0.7 });
     path.forEach((p, k) => { if (k) joints.push({ at: p, r: w * (1 - (k / path.length) * 0.62), stem }); });
   }
+  return sprays(b, f, level, r, heart, bunches);
+}
+
+function sprays(b: Body, f: Pick<Broad, 'high' | 'bare' | 'wide' | 'sprays' | 'cards' | 'spray' | 'form' | 'hang'>, level: Level, r: ReturnType<typeof dice>, heart: THREE.Vector3, bunches: { at: THREE.Vector3; size: number }[], umbrella = false) {
+  const crown = f.high - f.bare, up = V(0, 1);
+  const keep = (umbrella ? [1, 4.2, 11.5] : [1, 4.6, 14.5])[level], fat = (umbrella ? [1, 1.8, 2.35] : [1, 1.85, 2.65])[level], total = f.sprays;
   for (const [i, c] of bunches.entries()) {
     const beat = (i * 0.618) % 1, away = c.at.clone().sub(heart); away.y *= 1.1; away.normalize();
-    const keep = [1, 4.6, 14.5][level], fat = [1, 1.85, 2.65][level], total = f.sprays;
     for (let k = 0; k < total; k++) {
       // Around the bunch, more of them on its outer side.
       const lat = 1 - (2 * (k + 0.5)) / total, a = k * 2.39996 + i, q = Math.sqrt(1 - lat * lat), d = V(Math.cos(a) * q, lat, Math.sin(a) * q).addScaledVector(away, 0.45).add(V(r(-0.3, 0.3), r(-0.3, 0.3) - f.hang * 0.45, r(-0.3, 0.3))).normalize(), size = f.spray * r(0.75, 1.2), start = r(0.02, 0.42), card = f.cards[Math.floor(r() * f.cards.length)], tw = V(r(-1, 1), r(-1, 1), r(-1, 1)), dark = r(0.9, 1.08);
@@ -130,12 +136,34 @@ const bell = (a: number, low = 0.55) => (t: number) => Math.min(1, low + (1 - lo
 const cone = (blunt: number, foot = 0.12) => (t: number) => Math.min(1, 0.55 + (t / foot) * 0.45) * (1 - t) ** blunt + 0.02;
 
 /** One way a plant can look. tall: height that it is made for; reach: its radius. tint: colour of its leaves as light, turned: in autumn. wood: colour of its bark against the picture. moss: how much grows on it. */
-export interface Look { high: number; wide: number; /** How thick a trunk is at its foot, from the middle, and how many there are. */ girth?: number; stems?: number; /** Colour, as light, of the patches where bark has peeled off, and how much of it they are. */ peel?: [number, number, number, number]; grow: (l: Level) => Body; tint: number[]; turned?: number[]; wood?: number; moss?: number; /** Not drawn beyond this many metres. */ end?: number; /** Leaves that shine. */ gloss?: number }
+export interface Look { high: number; wide: number; palm?: boolean; /** How thick a trunk is at its foot, from the middle, and how many there are. */ girth?: number; stems?: number; /** Colour, as light, of the patches where bark has peeled off, and how much of it they are. */ peel?: [number, number, number, number]; grow: (l: Level) => Body; tint: number[]; turned?: number[]; wood?: THREE.ColorRepresentation; moss?: number; /** Not drawn beyond this many metres. */ end?: number; /** Leaves that shine. */ gloss?: number }
 const F = (f: Omit<Fir, 'seed'> & { seed?: number }, more: Omit<Look, 'high' | 'wide' | 'grow'>): Look => ({ high: f.high, wide: f.wide, girth: f.girth, stems: 1, grow: (l) => conifer({ seed: 1, ...f }, l), ...more });
 const B = (f: Omit<Broad, 'seed'> & { seed?: number }, more: Omit<Look, 'high' | 'wide' | 'grow'>): Look => ({ high: f.high, wide: f.wide, girth: f.girth, stems: f.stems, grow: (l) => broadleaf({ seed: 1, ...f }, l), ...more });
 
 const fir = { bark: BARK.fir, boughs: [CARD.firA, CARD.firB], hang: CARD.firSide, sag: 0.45, lift: 0.5, flat: 0.56, skirt: 0.3 }, big = [CARD.bigA, CARD.bigB], lobed = [CARD.lobedA, CARD.lobedB], oval = [CARD.ovalA, CARD.ovalB];
 const FIR = [0x36482b, 0x3c4e2c, 0x33442b, 0x40542f], YELLOW = [0x9c7420, 0x8f691e, 0xa57f2a, 0x826425], ORANGE = [0x7c4d27, 0x84592a, 0x704426], RED = [0x6e3727, 0x7b412b, 0x60352a];
+
+/** Seven low forks. Each carries a little of the high middle and a broad, lower piece of the rim. */
+function rainTree(level: Level): Body {
+  const b = new Body(), r = dice(76), bunches = [], bark = BARK.rough;
+  const at = (a: number, d: number, y: number) => V(Math.cos(a) * d, y, Math.sin(a) * d);
+  b.tube([V(0, -0.5), V(0, 0.18), V(-0.08, 1.2), V(0.06, 2.55), V(0.18, 3.65)], (t) => 0.6 - 0.22 * t, [14, 7, 4][level], bark, { flare: 0.78, around: 3, foot: 0.56 });
+  for (let i = 0; i < 7; i++) {
+    const a = i * 2.39996 + r(-0.14, 0.14), y = 2.4 + i * 0.18, lift = r(-0.75, 0.75);
+    const root = V(0.12, y), elbow = at(a + r(-0.19, 0.19), 2.38, 5.2 + lift), tip = at(a, 5.45, 7.3 + lift);
+    const limb = [root, at(a + 0.13, 0.88, y + 1.08), elbow, at(a - 0.06, 4.4, 6.2 + lift), tip];
+    b.tube(level === 2 ? [root, elbow, tip] : limb, (t) => 0.32 - 0.2 * t, [8, 5, 3][level], bark, { light: 0.54 });
+    for (let j = 0; j < 7; j++) {
+      const outer = j < 4, d = (outer ? 8.25 : j < 6 ? 5.3 : 2.4) + r(-0.64, 0.64), angle = a + (outer ? (j - 1.5) * 0.22 : (j - 5) * 0.52 + 0.24) + r(-0.09, 0.09);
+      const end = at(angle, d, 11.8 - d * d * 0.046 + r(-0.7, 0.7) + lift * 0.55), from = outer ? tip : elbow;
+      bunches.push({ at: end, size: r(1.65, 2.15) });
+      const fork = from.clone().lerp(end, 0.55).add(at(angle + 1.57, r(-0.48, 0.48), -0.38));
+      if (level < 2 || j === 1 || j === 4 || j === 6) b.tube(level ? [from, end] : [from, fork, end], (t) => (0.123 - t * 0.089) * (level ? 1.16 : 1), level ? 3 : 5, bark, { light: 0.42 });
+    }
+  }
+  return sprays(b, { high: 14, wide: 11, bare: 6.5, sprays: 27, cards: oval, spray: 1.78, form: bell(0.35, 0.85), hang: 0.08 }, level, r, V(0, 9.1), bunches, true);
+}
+
 /** All looks. The order counts: far pictures are kept by it. */
 export const LOOKS = {
   // Old firs and cedars of the Pacific northwest, bare far up.
@@ -165,6 +193,12 @@ export const LOOKS = {
   spire: F({ high: 7, wide: 1.05, bare: 0.12, girth: 0.09, bark: BARK.cedar, boughs: [CARD.cedar], hang: CARD.cedar, dense: 20, rise: [0.75, 1.15], sag: 0.1, lift: 0.3, flat: 0.62, skirt: 0.3, form: cone(0.6, 0.08), wild: 0.16, seed: 63 }, { tint: [0x3a4e2b, 0x435634] }),
   lawnCedar: F({ high: 12, wide: 3, bare: 0.15, girth: 0.24, bark: BARK.cedar, boughs: [CARD.cedar], hang: CARD.cedar, dense: 15, rise: [-0.12, 0.55], sag: 0.45, lift: 0.7, flat: 0.28, skirt: 0.36, form: cone(0.8, 0.08), wild: 0.2, seed: 66 }, { tint: [0x394929, 0x3e502d, 0x354528] }),
   fern: { high: 0.95, wide: 0.95, grow: (l: Level) => fern(0.95, 0.95, 22, l, 51), tint: [0x334b20, 0x3a5425, 0x2d431d], end: 110 } as Look,
+  coconut: palm('coconut', 6.1, [0x48662b, 0x526b2e, 0x405e28], new THREE.Color(0.89, 1.33, 1.65)),
+  royal: palm('royal', 4.1, [0x425e26, 0x496127, 0x395522], new THREE.Color(1.55, 2.2, 2.48)),
+  fan: palm('fan', 2.35, [0x475c2a, 0x4c632e, 0x425932], 0xe2ddce),
+  date: palm('date', 3.8, [0x485e36, 0x50633a, 0x455b34], 0xddc9ae),
+  monkeypod: { high: 14, wide: 11, girth: 0.56, stems: 1, grow: rainTree, tint: [0x3b5322, 0x415b27, 0x475e25], wood: 0xc6b5aa, moss: 0.28 } as Look,
+  ficus: B({ high: 11, wide: 4.7, bare: 2.6, girth: 0.35, bark: BARK.smooth, stems: 1, apart: 0.62, limbs: 10, bunches: 44, bunch: 1.35, sprays: 30, cards: [CARD.glossy, ...oval], spray: 1.14, form: bell(0.52, 0.63), hang: 0.27, seed: 77 }, { tint: [0x2c4420, 0x324d21, 0x354c1d], wood: 0xc7c4b6, moss: 0.22 }),
 };
 export type LookName = keyof typeof LOOKS;
 export const NAMES = Object.keys(LOOKS) as LookName[];
@@ -190,4 +224,10 @@ export const EVEN: Partial<Record<LookName, readonly number[]>> = {
   sweetgum: [0.98, 0.91, 1, 0.54, 0.35, 0.35, 1, 1],
   spire: [0.9, 0.94, 1.35, 0.99, 0.78, 0.5, 0.83, 0.52],
   lawnCedar: [0.97, 0.97, 1.39, 0.79, 0.41, 0.44, 1, 0.8],
+  coconut: [1, 1.01, 1.08, 1, 0.95, 0.74, 1, 1],
+  royal: [1, 1.01, 1.05, 1, 0.94, 0.66, 1, 1],
+  fan: [1, 1.03, 1.03, 1, 0.93, 0.62, 1, 1],
+  date: [1, 1.02, 1.04, 1, 0.9, 0.61, 1, 1],
+  monkeypod: [1.01, 1.03, 1.09, 0.77, 0.57, 0.42, 0.96, 0.94],
+  ficus: [1, 0.99, 1.04, 0.65, 0.45, 0.4, 0.96, 0.91],
 };

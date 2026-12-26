@@ -3,6 +3,8 @@ import barkC from '../../assets/flora/bark-c.webp?url';
 import barkN from '../../assets/flora/bark-n.webp?url';
 import cardsC from '../../assets/flora/cards-c.webp?url';
 import cardsN from '../../assets/flora/cards-n.webp?url';
+import palmsC from '../../assets/flora/palms-c.webp?url';
+import palmsN from '../../assets/flora/palms-n.webp?url';
 import { back, moving } from '../film/marks';
 import { LIT } from '../light';
 import { ROOM, world as shared } from '../materials';
@@ -14,17 +16,22 @@ const MEAN = 0.3;
 /** Barks on their picture, and moss as the last one. */
 const BARKS = 5;
 
-export interface Pictures { cards: THREE.Texture; slopes: THREE.Texture; bark: THREE.DataArrayTexture; size: number }
+interface Page { cards: THREE.Texture; slopes: THREE.Texture }
+export interface Pictures extends Page { palms: Page; bark: THREE.DataArrayTexture }
 export async function pictures(): Promise<Pictures> {
-  const tiny = small(), size = tiny ? 1024 : 2048, part = tiny ? 256 : 512;
-  const flat = (url: string) => sheet(url, tiny ? [size, size] : undefined);
-  const [cards, slopes, c, n] = await Promise.all([flat(cardsC), flat(cardsN), sheet(barkC, [part, part * BARKS]), sheet(barkN, [part, part * BARKS])]);
-  slopes.colorSpace = THREE.NoColorSpace;
+  const tiny = small(), part = tiny ? 256 : 512;
+  const page = async (colour: string, normal: string, size: number) => {
+    const flat = (url: string) => sheet(url, tiny ? [size, size] : undefined);
+    const [cards, slopes] = await Promise.all([flat(colour), flat(normal)]);
+    slopes.colorSpace = THREE.NoColorSpace;
+    return { cards, slopes };
+  };
+  const [leaves, palms, c, n] = await Promise.all([page(cardsC, cardsN, 1024), page(palmsC, palmsN, 512), sheet(barkC, [part, part * BARKS]), sheet(barkN, [part, part * BARKS])]);
   const g = new OffscreenCanvas(part, part * BARKS).getContext('2d', { willReadFrequently: true })!, all = new Uint8Array(part * part * 4 * BARKS * 2);
   for (const [k, t] of [c, n].entries()) { g.drawImage(t.image as ImageBitmap, 0, 0); all.set(g.getImageData(0, 0, part, part * BARKS).data, k * part * part * 4 * BARKS); t.dispose(); }
   const bark = new THREE.DataArrayTexture(all, part, part, BARKS * 2);
   Object.assign(bark, { format: THREE.RGBAFormat, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 4, needsUpdate: true });
-  return { cards, slopes, bark, size };
+  return { ...leaves, palms, bark };
 }
 
 /** Moves a plant in the wind: the trunk as a whole, each bough, and the leaves on it. The shadow moves the same way. Needs `transformed` and an instance.
@@ -72,7 +79,7 @@ const WAYS = /* glsl */ `
   vec3 along_ = normalize(py_ * ux_.y - px_ * uy_.y) * turned_, up_ = normalize(py_ * ux_.x - px_ * uy_.x) * turned_;`;
 
 /** Leaves and needles of all plants. scene/light.ts lets the sun and the sky shine through whatever is marked with LEAF, by vShade: 0 inside the crown, 1 outside. */
-export function leafSkin(p: Pictures): THREE.MeshLambertMaterial {
+export function leafSkin(p: Page): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: true });
   Object.assign(moving(m).defines!, { LEAF: '', CROWN: '' });
   m.onBeforeCompile = (s) => {
@@ -83,7 +90,7 @@ export function leafSkin(p: Pictures): THREE.MeshLambertMaterial {
       .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${SWAP}${AGAINST}`)
       .replace('#include <color_fragment>', /* glsl */ `
   ${ROOM} swap_(vOwn.x, vLeaf.z); ${WAYS}
-  { vec4 c = texture2D(uCards, vCard), s = texture2D(uSlopes, vCard); vec2 step_ = fwidth(vCard) * ${p.size}.; float lod = log2(max(max(step_.x, step_.y), 1.)), green = smoothstep(.04, .16, s.b); vec3 flat_ = normalize(cross(px_, py_));
+  { vec4 c = texture2D(uCards, vCard), s = texture2D(uSlopes, vCard); vec2 step_ = fwidth(vCard) * vec2(textureSize(uCards, 0)); float lod = log2(max(max(step_.x, step_.y), 1.)), green = smoothstep(.04, .16, s.b); vec3 flat_ = normalize(cross(px_, py_));
     // Farther away single leaves melt into each other and would vanish. A card seen from its edge would be a streak.
     diffuseColor.a = min(1., c.a * (1. + .13 * lod)) * smoothstep(.03, .16, abs(dot(flat_, normalize(vViewPosition))));
     // On the cards are twigs too. They keep their colour, and no light comes through them.
@@ -127,7 +134,7 @@ export function barkSkin(p: Pictures, look: Look): THREE.MeshLambertMaterial {
 export const HOLES = /* glsl */ `
   float holes_(vec2 p) { return fract(52.9829189 * fract(dot(floor(p), vec2(.06711056, .00583715)))); }`;
 /** The same plants for shadow maps. */
-export function shadeOf(p: Pictures): THREE.MeshDepthMaterial {
+export function shadeOf(p: Page): THREE.MeshDepthMaterial {
   const m = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, { uTime: shared.time, uWas: shared.was, ...back, uCards: { value: p.cards } });

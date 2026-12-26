@@ -2,15 +2,17 @@ import * as THREE from 'three';
 
 export const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export type Rect = readonly [u0: number, v0: number, u1: number, v1: number];
-const at = (x: number, y: number, w: number, h: number): Rect => [(x + 2) / 2048, (y + 2) / 2048, (x + w - 2) / 2048, (y + h - 2) / 2048];
+const at = (x: number, y: number, w: number, h: number, size = 2048): Rect => [(x + 2) / size, (y + 2) / size, (x + w - 2) / size, (y + h - 2) / size];
 /** Where each card lies on the picture that tools/plants/cards.mjs makes. Everything grows from left to right. */
 export const CARD = {
   firA: at(0, 0, 1024, 512), firB: at(0, 512, 1024, 512), firSide: at(0, 1024, 1024, 384), cedar: at(0, 1408, 1024, 320), hemlock: at(0, 1728, 1024, 320),
   bigA: at(1024, 0, 512, 512), bigB: at(1536, 0, 512, 512), lobedA: at(1024, 512, 512, 512), lobedB: at(1536, 512, 512, 512), ovalA: at(1024, 1024, 512, 512), ovalB: at(1536, 1024, 512, 512),
   glossy: at(1024, 1536, 512, 512), frondA: at(1536, 1536, 512, 128), frondB: at(1536, 1664, 512, 128), fern: at(1536, 1792, 512, 256),
+  // On their own page: tools/plants/palms.mjs.
+  feather: at(0, 0, 1024, 256, 1024), stiff: at(0, 256, 1024, 256, 1024), fan: at(0, 512, 512, 512, 1024), dry: at(512, 512, 512, 512, 1024),
 };
 /** The kinds of bark on the other picture. 0 is a leaf. */
-export const BARK = { fir: 1, cedar: 2, rough: 3, smooth: 4 };
+export const BARK = { fir: 1, cedar: 2, rough: 3, smooth: 4, green: 5 };
 
 /** A number between 0 and 1 for each call, always the same row for the same seed. */
 export function dice(seed: number) { let s = (seed * 7919 + 13) % 2147483647; return (a = 0, b = 1) => { s = (s * 16807) % 2147483647; return a + ((b - a) * s) / 2147483647; }; }
