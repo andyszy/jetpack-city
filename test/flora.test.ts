@@ -1,7 +1,7 @@
 import { type BufferGeometry, Color } from 'three';
 import { expect, it, vi } from 'vitest';
 import { Flora, step, understorey } from '../src/scene/flora';
-import { LOOKS, NAMES } from '../src/scene/flora/grow';
+import { EVEN, LOOKS, NAMES, pageOf } from '../src/scene/flora/grow';
 import { dress } from '../src/scene/flora/kinds';
 import { type Region, regionFor } from '../src/shared/region';
 import { TREE } from '../src/shared/types';
@@ -117,6 +117,25 @@ it('keeps the mango broad and low with short sprays at each distance', () => {
   }
 });
 
+it('keeps the banyan crown on short, well-lit sprays at each distance', () => {
+  expect(pageOf('ficus')).toBe('ficus');
+  for (const level of [0, 1, 2] as const) {
+    const body = LOOKS.ficus.grow(level), g = body.done(), { position, leaf } = g.attributes;
+    let low = Infinity, high = 0, wide = 0, shade = 1;
+    for (let i = 0; i < position.count; i++) if (!leaf.getW(i)) {
+      low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
+      wide = Math.max(wide, Math.hypot(position.getX(i), position.getZ(i)));
+      shade = Math.min(shade, leaf.getX(i));
+    }
+    expect(body.tris).toBeLessThanOrEqual([16000, 6000, 2200][level]);
+    expect(sprayLengths(g).longest).toBeLessThanOrEqual([0.85, 1.25, 1.7][level]);
+    expect(shade).toBeGreaterThanOrEqual(0.45);
+    expect(low).toBeCloseTo(2.6, 0);
+    expect(high).toBeCloseTo(11, 0);
+    expect(wide).toBeCloseTo(4.7, 0);
+  }
+});
+
 it('keeps palms out of a broad crown in the next block in either order', () => {
   const block = (name: keyof typeof LOOKS, x: number) => {
     const a = new Float32Array(18);
@@ -155,7 +174,7 @@ it('keeps the rain tree canopy shallow and the low forks open at each distance',
   }
 });
 
-it('chooses the rain tree and mango by apparent crown width without moving the other steps', () => {
+it('chooses tropical broad trees by apparent crown width without moving the other steps', () => {
   const d = new Float32Array(18);
   d[5] = 1; d[6] = NAMES.indexOf('monkeypod'); d[12] = 16.5;
   const steps = () => [0, 1, 2].map((k) => Math.round(step(k, d, 0, 1)));
@@ -166,22 +185,26 @@ it('chooses the rain tree and mango by apparent crown width without moving the o
   expect(steps()).toEqual([27, 51, 77]);
   d[5] = 1;
   expect(steps()).toEqual([54, 102, 153]);
+  d[6] = NAMES.indexOf('ficus');
+  expect(steps()).toEqual([25, 49, 85]);
   d[6] = NAMES.indexOf('round'); d[12] = 12;
   expect(steps()).toEqual([25, 53, 84]);
   d[12] = 44;
   expect(steps()).toEqual([28, 85, 200]);
 });
 
-it('keeps the geometry and card coordinates of all other looks byte for byte', () => {
+it('keeps the geometry, cards and shading of all other looks byte for byte', () => {
   for (const level of [0, 1, 2] as const) {
     let h = 2166136261;
-    for (const name of NAMES) if (name !== 'mango') {
+    for (const name of NAMES) if (name !== 'ficus') {
+      const look = JSON.stringify([name, LOOKS[name], EVEN[name], pageOf(name)]);
+      for (const byte of new TextEncoder().encode(look)) h = Math.imul(h ^ byte, 16777619) >>> 0;
       const g = LOOKS[name].grow(level).done();
       for (const a of [...Object.values(g.attributes), g.index!]) {
         for (const byte of new Uint8Array(a.array.buffer)) h = Math.imul(h ^ byte, 16777619) >>> 0;
       }
     }
-    expect(h).toBe([3681708395, 2569992574, 2620751662][level]);
+    expect(h).toBe([1340337960, 3525820815, 3854151178][level]);
   }
 });
 

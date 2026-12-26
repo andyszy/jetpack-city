@@ -3,6 +3,8 @@ import barkC from '../../assets/flora/bark-c.webp?url';
 import barkN from '../../assets/flora/bark-n.webp?url';
 import cardsC from '../../assets/flora/cards-c.webp?url';
 import cardsN from '../../assets/flora/cards-n.webp?url';
+import ficusC from '../../assets/flora/ficus-c.webp?url';
+import ficusN from '../../assets/flora/ficus-n.webp?url';
 import mangoC from '../../assets/flora/mango-c.webp?url';
 import mangoN from '../../assets/flora/mango-n.webp?url';
 import podC from '../../assets/flora/monkeypod-c.webp?url';
@@ -21,7 +23,7 @@ const MEAN = 0.3;
 const BARKS = 5;
 
 interface Page { cards: THREE.Texture; slopes: THREE.Texture; cut: number }
-export interface Pictures { leaves: Page; palms: Page; monkeypod: Page; mango: Page; bark: THREE.DataArrayTexture }
+export interface Pictures { leaves: Page; palms: Page; monkeypod: Page; ficus: Page; mango: Page; bark: THREE.DataArrayTexture }
 export async function pictures(): Promise<Pictures> {
   const tiny = small(), part = tiny ? 256 : 512;
   const page = async (colour: string, normal: string, size: [number, number], cut = 0) => {
@@ -30,16 +32,16 @@ export async function pictures(): Promise<Pictures> {
     slopes.colorSpace = THREE.NoColorSpace;
     return { cards, slopes, cut };
   };
-  const [leaves, palms, monkeypod, mango, c, n] = await Promise.all([
+  const [leaves, palms, monkeypod, ficus, mango, c, n] = await Promise.all([
     page(cardsC, cardsN, [1024, 1024]), page(palmsC, palmsN, [512, 672]),
-    page(podC, podN, [768, 256], 0.365), page(mangoC, mangoN, [768, 256], 0.5),
+    page(podC, podN, [768, 256], 0.365), page(ficusC, ficusN, [768, 256], 0.5), page(mangoC, mangoN, [768, 256], 0.5),
     sheet(barkC, [part, part * BARKS]), sheet(barkN, [part, part * BARKS]),
   ]);
   const g = new OffscreenCanvas(part, part * BARKS).getContext('2d', { willReadFrequently: true })!, all = new Uint8Array(part * part * 4 * BARKS * 2);
   for (const [k, t] of [c, n].entries()) { g.drawImage(t.image as ImageBitmap, 0, 0); all.set(g.getImageData(0, 0, part, part * BARKS).data, k * part * part * 4 * BARKS); t.dispose(); }
   const bark = new THREE.DataArrayTexture(all, part, part, BARKS * 2);
   Object.assign(bark, { format: THREE.RGBAFormat, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, magFilter: THREE.LinearFilter, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 4, needsUpdate: true });
-  return { leaves, palms, monkeypod, mango, bark };
+  return { leaves, palms, monkeypod, ficus, mango, bark };
 }
 
 /** Moves a plant in the wind: the trunk as a whole, each bough, and the leaves on it. The shadow moves the same way. Needs `transformed` and an instance.

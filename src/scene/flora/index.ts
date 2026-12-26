@@ -22,7 +22,7 @@ const stock = once<Stock>(async () => {
   const p = await pictures(), shapes: THREE.BufferGeometry[][] = [];
   for (const n of NAMES) { const l: THREE.BufferGeometry[] = []; for (const level of [0, 1, 2] as Level[]) { l.push(LOOKS[n].grow(level).done()); await breath(); } shapes.push(l); }
   const skin = (page: typeof p.leaves) => ({ leaves: leafSkin(page), shade: shadeOf(page) });
-  const pages = { leaves: skin(p.leaves), palms: skin(p.palms), monkeypod: skin(p.monkeypod), mango: skin(p.mango) };
+  const pages = { leaves: skin(p.leaves), palms: skin(p.palms), monkeypod: skin(p.monkeypod), ficus: skin(p.ficus), mango: skin(p.mango) };
   return { shapes, far: new Far(p), taken: -1, skins: NAMES.map((n) => [pages[pageOf(n)].leaves, barkSkin(p, LOOKS[n])]), shade: NAMES.map((n) => pages[pageOf(n)].shade), ready: false };
 }, plan.trees);
 
@@ -61,7 +61,7 @@ class Herd {
 /** Numbers of a dressed plant: x, y, z, turn, how much higher and wider than its model, which look, red, green, blue, moss, a number of its own, and its size in metres. Then what frame() remembers:
  * the version you see, the one that takes its place, how far that has come (0 none), and in which picture it was last seen. Last how much thicker its trunk is than that of the model. */
 const N = 18;
-const mango = NAMES.indexOf('mango'), rain = NAMES.indexOf('monkeypod'), slip = NAMES.indexOf('slip');
+const mango = NAMES.indexOf('mango'), ficus = NAMES.indexOf('ficus'), rain = NAMES.indexOf('monkeypod'), slip = NAMES.indexOf('slip');
 const replaced = new WeakMap<Float32Array, Map<number, Float32Array>>();
 
 /** Index the whole stand before checking palms, including those in the next block or tile.
@@ -289,8 +289,8 @@ export class Flora {
       s.warm ??= s.far.prepare(r, s.shapes[0][0]).catch(() => {}).then(() => { s.taken = 0; s.warm = undefined; });
       return;
     }
-    // At picture scale the mango's finer twigs would close the holes between bunches.
-    if (s.taken < NAMES.length) { s.far.take(r, s.taken, s.shapes[s.taken][s.taken === mango ? 2 : 0]); s.taken++; return; }
+    // At picture scale the finer twigs would close the holes between bunches.
+    if (s.taken < NAMES.length) { s.far.take(r, s.taken, s.shapes[s.taken][s.taken === mango || s.taken === ficus ? 2 : 0]); s.taken++; return; }
     if (s.warm) return;
     s.far.done();
     let top: THREE.Object3D = this.group;

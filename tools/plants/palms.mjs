@@ -1,4 +1,5 @@
 // Drawn cards, separate from the scans.
+import { ficus } from '../../src/scene/flora/species/ficus.ts';
 import { mango } from '../../src/scene/flora/species/mango.ts';
 import { monkeypod } from '../../src/scene/flora/species/monkeypod.ts';
 import { bleed, Card, Sheet } from './draw.mjs';
@@ -128,3 +129,40 @@ for (const [i, forks] of m.forks.entries()) {
   ends.lay(bleed(card.done()), i * 512, 0);
 }
 ends.save(`${process.argv[2]}/mango`);
+
+// Chinese banyan. A pale midrib and a narrow sheen on the curve of each half.
+const g = ficus.spray, figs = new Sheet(512 * g.forks.length, 512), wax = { c: { w: 32, h: 16, d: [] } };
+for (let y = 0; y < 16; y++) for (let x = 0; x < 32; x++) {
+  const shine = 43 * Math.exp(-((y - 5 - x * 0.13) ** 2 / 5 + (x - 17) ** 2 / 124));
+  const c = Math.round(137 + x * 0.45 + shine + 6 * Math.cos(1.38 * x - y * 0.84));
+  wax.c.d.push(...(!y && x < 28 ? [198, 184, 132] : [c, c, c]), 255);
+}
+function figTwig(card, base, tip, radius) {
+  const angle = Math.atan2(tip[1] - base[1], tip[0] - base[0]), reach = Math.hypot(tip[0] - base[0], tip[1] - base[1]);
+  const point = (t, w) => along(base, angle, reach * t, w), count = pairs(g.leaves), first = roll(0, 1) < 0.5 ? -1 : 1;
+  blade(card, [point(0, radius), point(1, 0.0011)], [0.53, 0.41, 0.24], 0.42, 0, true);
+  for (let j = 0; j < count; j++) {
+    const t = j / (count - 1), side = j % 2 ? -first : first, young = j === count - 1;
+    const node = point(1 - (1 - t) * Math.min(0.84, 0.19 / reach), 0.0011);
+    const a = angle + side * rad * (g.fan[0] * (1 - t) + g.fan[1] * t + roll(-14, 14));
+    const foot = along(node, a, roll(...g.stalk), 0.0008);
+    blade(card, [node, foot], stem, 0.3);
+    const tilt = rad * roll(-g.tilt, g.tilt), bend = roll(-0.19, 0.19), z = roll(2, 26);
+    const length = roll(g.length[0], young ? g.young : g.length[1]), width = roll(...g.width) * 0.5 * Math.cos(tilt);
+    const light = roll(0.62, 1.32), rgb = young ? [1.52, 1.26, 0.8] : [roll(0.87, 1.13), 1, roll(0.81, 1.09)];
+    const points = [0.06, 0.59, 0.86, 0.97, 1, 0.94, 0.78, 0.48, 0.08].map((w, i) =>
+      [...along(foot, a + bend * i / 8, length * i / 8, width * w), z]);
+    blade(card, points, rgb.map((v) => v * light), roll(0.19, 0.62), Math.tan(tilt), false, wax);
+  }
+}
+for (const [i, forks] of g.forks.entries()) {
+  seed = 523 + 239 * i;
+  const card = new Card(512, 512, [0, -g.size / 2, g.size, g.size / 2]), [, end, up] = forks.at(-1);
+  for (const [d, x, y, a, b] of forks) {
+    const h = up * d / end;
+    figTwig(card, [d, h], [x, y], d ? 0.0024 : g.radius);
+    if (a) figTwig(card, [(d + x) / 2, (h + y) / 2], [a, b], 0.0016);
+  }
+  figs.lay(bleed(card.done()), i * 512, 0);
+}
+figs.save(`${process.argv[2]}/ficus`);
