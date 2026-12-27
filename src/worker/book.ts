@@ -1,6 +1,7 @@
-import { clamp, mercX, mercY, TILES } from '../shared/geo';
+import { clamp, gap, mercX, mercY, TILES } from '../shared/geo';
+import { waresOf } from '../shared/locals';
 import { RISE, type Emblem, type Named } from '../shared/types';
-import { clearsWalk, signBand, type House, type Wall } from './buildings';
+import { clearsWalk, signBand, type House, type Unit, type Wall } from './buildings';
 import { box, type Raw } from './facts';
 import { cut, type Ground } from './geom';
 import { areaOf, inRing } from './rings';
@@ -20,11 +21,6 @@ export interface Page {
 }
 
 const inside = (o: Raw, x: number, z: number) => inRing(o.rings[0], x, z) && !o.rings.some((r, i) => i && inRing(r, x, z));
-/** Distance to a segment, including its ends. */
-export function gap(x: number, z: number, ax: number, az: number, bx: number, bz: number) {
-  const dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
-  return Math.hypot(ax + dx * t - x, az + dz * t - z);
-}
 function find(raw: Raw[], x: number, z: number) {
   let best: Raw | undefined, least = 6;
   for (const o of raw) {
@@ -107,10 +103,11 @@ export function readBook(raw: Raw[], list: Entry[], tx: number, ty: number, size
 const short: Record<string, string> = { avenue: 'ave', street: 'st', boulevard: 'blvd', road: 'rd', place: 'pl', way: 'wy', west: 'w', east: 'e', north: 'n', south: 's', northeast: 'ne', northwest: 'nw', southeast: 'se', southwest: 'sw', first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th' };
 const streetOf = (s: string) => s.toLowerCase().replace(/\./g, '').trim().split(/\s+/).map((w) => short[w] ?? w).join(' ');
 const shopOf = (s: string) => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/theatre/g, 'theater').replace(/^the /, '').replace(/&/g, 'and').replace(/[^\p{L}\p{N}]/gu, '');
-interface Shop { name: string; x: number; z: number; shop?: boolean; unit?: { wall: Wall; index: number } }
+interface Shop { name: string; x: number; z: number; shop?: boolean; wares?: number; unit?: { wall: Wall; index: number } }
 
 /** Match the shop before hanging anything. The theatre and the café next door may share a name and a building. */
 function shopAt(o: Raw, pois: Shop[], x: number, z: number, name = '', text = '') {
+  if (!pois.length) return;
   const full = shopOf(name), label = shopOf(text);
   let best: Shop | undefined, least = Infinity;
   for (const p of pois) {
@@ -246,8 +243,20 @@ function fit(e: Emblem, page: Page, shop: Shop | undefined, g: Ground, taken: Em
   return true;
 }
 
-export function emblemsOf<T extends Shop>(pages: Page[], streets: Named[], pois: T[], g: Ground, x0: number, z0: number) {
-  const emblems: Emblem[] = [], signed = new Set<T>();
+/** Painted letters have no door of their own. A sign can also span two pieces
+ * of the same front, or face a second street around the corner. */
+function behind(page: Page, e: Emblem, trade: number, windows: Map<Unit, number>) {
+  for (const b of page.built) for (const w of b.fronts ?? []) {
+    if (!w.units || w.nx * e.nx + w.nz * e.nz < 0.95) continue;
+    const dx = e.x - w.ax, dz = e.z - w.az, along = dz * w.nx - dx * w.nz;
+    if (Math.abs(dx * w.nx + dz * w.nz) > 1.3) continue;
+    const span = e.shape === 'painted' || e.shape === 'roof' ? e.w / 2 + 0.25 : 0.05;
+    for (const u of w.units) if (u && Math.abs(along - u.mid) <= u.wide / 2 + span && !windows.has(u)) windows.set(u, trade);
+  }
+}
+
+export function emblemsOf<T extends Shop>(pages: Page[], streets: Named[], pois: T[], g: Ground, x0: number, z0: number, trades: Shop[] = []) {
+  const emblems: Emblem[] = [], signed = new Set<T>(), windows = new Map<Unit, number>();
   for (const page of pages) {
     const taken: Emblem[] = [];
     for (const { x, z, sign, name, across } of page.signs) {
@@ -266,9 +275,20 @@ export function emblemsOf<T extends Shop>(pages: Page[], streets: Named[], pois:
       const spot = facing(page, streets, shop?.x ?? x, shop?.z ?? z, sign, w, h, g, taken);
       if (!spot) continue;
       const emblem = { ...spot, shape, text, h, board, ink, light, thing };
-      if (fit(emblem, page, shop, g, taken)) taken.push(emblem);
+      if (!fit(emblem, page, shop, g, taken)) continue;
+      taken.push(emblem);
+      const tenant = shop ?? shopAt(page.outline, trades, x, z, name, text);
+      // Old lettering on a roof or a wall can outlive the business below.
+      if (!tenant && (shape === 'painted' || shape === 'roof')) continue;
+      const trade = tenant?.wares || waresOf('', '', name) || waresOf('', '', text);
+      if (trade) behind(page, emblem, trade, windows);
+      // A single shop in an otherwise blank shell can have glass around the corner too.
+      if (trade && onBoard(shape) && page.front?.windows === 'none' && page.signs.length === 1 &&
+          !pois.some(p => p.shop && !signed.has(p) && inside(page.outline, p.x, p.z))) {
+        for (const b of page.built) for (const w of b.fronts ?? []) for (const u of w.units ?? []) if (u) windows.set(u, trade);
+      }
     }
     for (const e of taken) { e.x += x0; e.z += z0; emblems.push(e); }
   }
-  return { emblems, signed };
+  return { emblems, signed, windows };
 }

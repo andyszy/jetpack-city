@@ -1,5 +1,6 @@
 import { runsNear } from './shared/ski';
-import { joinCurbs, parkedBody } from './shared/cars';
+import { stand as stance, tyres } from './scene/stance';
+import { clearWalls, contact, joinCurbs, kindOf, parkedBody, parkedBox, type Probe } from './shared/cars';
 import type { Pistes } from './worker/pistes';
 import type { Local } from './shared/locals';
 import type { Me, Walkers } from './scene/walkers';
@@ -8,6 +9,7 @@ import { phone, plan } from './machine';
 import { WHEELS } from './manner';
 import { filling, type Floor, Floors } from './shared/floor';
 import { originAt, tileAt, TILES, tileCorner, tileSize, type Origin } from './shared/geo';
+import { gridFor } from './worker/survey';
 import { regionFor, type Region } from './shared/region';
 import { crossing, halfOf, pickStart, ridingOffset, type Start } from './shared/start';
 import { BOOK, forFeet, LANES, LATE, RISE, SURVEY, WET, type HorizonData, type MapAsk, type MapPlace, type MapSheet, type Stadium, type Frontage, type Known, type Late, type Layer, type Mesh, type Road, type Setup, type TileData, RELIEF } from './shared/types';
@@ -18,13 +20,14 @@ import { free, keep } from './scene/lean';
 import { lampsIn } from './scene/lamps';
 import { frost } from './scene/snow';
 import { inView } from './scene/blocks';
-import { lay, lift } from './scene/cover';
+import { ALPINE_REACH, cover, lay, lift } from './scene/cover';
 import { front, surface, treetops } from './scene/materials';
 import { fieldPaint } from './scene/fields';
 import { waterMaterial } from './scene/water';
 import { KNEE, Perch, REACH, type Sheet } from './perch';
 import { Tops } from './tops';
 import { FLOOR } from './scene/turf';
+import { box } from './worker/facts';
 import { reserved } from './worker/grounds';
 import { gridHeight, SETTS } from './worker/geom';
 import { Names } from './worker/streets';
@@ -55,7 +58,8 @@ const RING: [number, number][] = Array.from({ length: 25 }, (_, q): [number, num
 
 /** What there is under the wheels. */
 export type Surface = 'road' | 'walk' | 'slabs' | 'setts' | 'open' | 'deck';
-export interface Loaded { data: TileData; retry: number; group: THREE.Group; walls: Cells; decks: Cells; deckSegs: { road: Road; i: number }[]; lanes: Cells; laneSegs: { road: Road; i: number }[]; posts: Cells; drifts?: Cells; names: Names;
+export interface Loaded { data: TileData; retry: number; group: THREE.Group; walls: Cells; decks: Cells; deckSegs: { road: Road; i: number }[]; lanes: Cells; laneSegs: { road: Road; i: number }[]; posts: Cells; paths?: Cells; drifts?: Cells; names: Names;
+  channel?: Cells;
   /** For whoever flies: roughly how high the houses are, the roofs, and the grid that is made from them once somebody is near. */
   relief?: Uint8Array; roofs?: Pick<Mesh, 'pos' | 'idx'>; tops?: Tops; topped?: number; /** Was asked for again while the camera flew in. */ mended?: boolean }
 
@@ -65,9 +69,22 @@ const STEP: Partial<Record<Layer, number>> = { land: 0, use: 1, green: 2, walk: 
 
 const bedsOf = (floors: Floor[]) => floors.flatMap((f) => f.bed ? [{ x: f.x, z: f.z, fill: filling(f.bed) }] : []);
 
+function nearby(d: TileData, x: number, z: number, pad: number) {
+  return d.lod === 0 && x > d.x - pad && z > d.z - pad && x < d.x + d.size + pad && z < d.z + d.size + pad;
+}
+
+function distanceToLane({ road, i }: Loaded['laneSegs'][number], x: number, z: number) {
+  const p = road.pts, dx = p[i + 3] - p[i], dz = p[i + 5] - p[i + 2];
+  const k = Math.min(1, Math.max(0, ((x - p[i]) * dx + (z - p[i + 2]) * dz) / (dx * dx + dz * dz || 1)));
+  const u = p[i] + dx * k - x, v = p[i + 2] + dz * k - z;
+  return { road, d: Math.sqrt(u * u + v * v), half: halfOf(road, i, k) };
+}
+
 export class World {
   pistes?: Pistes; /** Settled once the ski runs are known. Only where there are some, and only in winter. */ readonly slopes?: Promise<void>;
   origin: Origin; region: Region;
+  /** From rider metres back to the construction grid for details drawn across squares. */
+  readonly grid: { x: number; z: number; scale: number };
   readonly hasWinter: boolean;
   readonly tiles = new Map<string, Loaded>();
   /** The spread of fused trunks is known only after neighbouring crowns have made room. */
@@ -77,8 +94,10 @@ export class World {
   version = 0;
   failed = 0;
   /** Seconds to blend in a repair close to the rider. */ blend = 0;
-  /** Parked cars only block the way once their models are here. */
+  /** For traffic the models must be here. Arrivals can already use the boxes sent with the street. */
   parked = false;
+  /** Street furniture placed by the transit lines, outside the map squares. */
+  curb?: (p: Probe, r: number) => boolean;
   /** Until when to wait before asking again. Infinity while the job runs. */
   private asked = new Map<string, number>();
   private crew: Crew;
@@ -91,6 +110,22 @@ export class World {
   readonly skyline = new THREE.Group();
   private towers = new Map<string, THREE.Group | null>();
   private still = new Cells(24);
+  private outlines = new Cells(24);
+  private indexBodies(from: number) {
+    const s = this.bodies;
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (let i = from; i < s.length; i += 4) {
+      const x = s[i], z = s[i + 1];
+      this.still.add(i, x, z, s[i + 2], s[i + 3], 2);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z);
+      if (s[i + 2] === s[from] && s[i + 3] === s[from + 1]) {
+        // The longest parked pickup, including mirrors and a 1.5 m walk.
+        this.outlines.add(from, x0, z0, x1, z1, 5.5);
+        from = i + 4;
+        x0 = z0 = Infinity; x1 = z1 = -Infinity;
+      }
+    }
+  }
   /** Ordinary repairs wait until the street is out of sight. */
   private outOfSight(d: TileData, camera: THREE.Camera) {
     const box = new THREE.Box3(new THREE.Vector3(d.x - 60, -500, d.z - 60), new THREE.Vector3(d.x + d.size + 60, 9000, d.z + d.size + 60));
@@ -98,12 +133,16 @@ export class World {
   }
 
   /** centres: places whose towers stay in sight from afar, in local metres. */
-  constructor(lat: number, lon: number, cc: string, private clear: [number, number, number][], private known: Known[], private centres: [number, number][], /** Walls of the models: x0, z0, x1, z1. */ private bodies: number[] = [], private frontages: Frontage[] = [], summer = false, private paved: Floor[] = []) {
+  constructor(lat: number, lon: number, cc: string, private clear: [number, number, number][], private known: Known[], private centres: [number, number][], /** Walls of the models: x0, z0, x1, z1. */ private bodies: number[] = [], private frontages: Frontage[] = [], summer = false, private paved: Floor[] = [], private passages: number[][] = []) {
     this.floors = new Floors(paved, (x, z) => this.land(x, z)); this.beds = bedsOf(paved);
-    for (let i = 0; i < bodies.length; i += 4) this.still.add(i, bodies[i], bodies[i + 1], bodies[i + 2], bodies[i + 3], 2);
+    this.indexBodies(0);
     this.origin = originAt(lat, lon);
+    const g = gridFor(...tileAt(this.origin, 0, 0));
+    this.grid = { x: (this.origin.x - g.x) * g.scale, z: (this.origin.y - g.y) * g.scale, scale: g.scale / this.origin.scale };
+    cover.uGroundGrid.value.set(this.grid.x, this.grid.z, this.grid.scale);
     this.region = regionFor(lat, lon, cc); lampsIn(this.region, this.origin);
     if (this.region.tropic && this.region.dry <= 0.6) this.trunks = new Map();
+    cover.uTreeRange.value = this.region.alpine ? ALPINE_REACH : 0;
     this.hasWinter = this.region.snow > 0;
     if (summer) this.region.snow = 0;
     this.slopes = runsNear(this.origin, this.region.snow, () => !this.dead)?.then(p => { if (!this.dead) this.pistes = p; });
@@ -116,17 +155,19 @@ export class World {
   }
   /** Only invalidate squares touched by new plans. Ignore work still coming back from the old plans. */
   private revision = new Map<string, number>();
-  reserve(clear: [number, number, number][], bodies: number[], frontages: Frontage[], floors: Floor[], rails: number[][], stadiums: Stadium[]) {
+  reserve(clear: [number, number, number][], bodies: number[], frontages: Frontage[], floors: Floor[], rails: number[][], stadiums: Stadium[], under: number[][] = []) {
     this.clear.push(...clear);
+    this.passages.push(...under);
     this.frontages.push(...frontages);
     if (floors.length) {
+      this.springs = new WeakMap();
       this.paved.push(...floors);
       this.floors = new Floors(this.paved, (x, z) => this.land(x, z));
       this.beds.push(...bedsOf(floors));
     }
     const from = this.bodies.length;
     this.bodies.push(...bodies);
-    for (let i = from; i < this.bodies.length; i += 4) this.still.add(i, this.bodies[i], this.bodies[i + 1], this.bodies[i + 2], this.bodies[i + 3], 2);
+    this.indexBodies(from);
 
     const keys = new Set<string>();
     const touch = (x: number, z: number, r: number) => { for (const [i, j] of this.squares(x, z, r)) keys.add(i + '/' + j); };
@@ -137,6 +178,11 @@ export class World {
       }
     };
     for (const c of clear) touch(...c);
+    // Neighbours use these streets too when choosing the height of a bridge.
+    for (const r of under) {
+      const { x0, x1, z0, z1 } = box(r);
+      touch((x0 + x1) / 2, (z0 + z1) / 2, Math.max(x1 - x0, z1 - z0) / 2 + tileSize(this.origin) + 3);
+    }
     for (const f of frontages) {
       touch(f.x, f.z, Math.max(f.width, f.noParking));
       for (const c of f.free ?? []) touch(...c);
@@ -166,7 +212,7 @@ export class World {
   /** Streets that are known to have no sidewalk. */ plain: Setup['plain'];
   start(rails: number[][], stadiums?: Stadium[]) {
     const { lat, lon } = this.origin;
-    this.crew.setup({ lat, lon, cc: this.region.cc, clear: this.clear, known: this.known, frontages: this.frontages, stadiums, floors: this.paved, snow: this.region.snow, rails, plain: this.plain, lean: phone });
+    this.crew.setup({ lat, lon, cc: this.region.cc, clear: this.clear, under: this.passages, known: this.known, frontages: this.frontages, stadiums, floors: this.paved, snow: this.region.snow, rails, plain: this.plain, lean: phone });
   }
   /** The shops, parks and so on around a point, long before the houses there are built. */
   async places(x: number, z: number): Promise<Local[]> {
@@ -350,6 +396,17 @@ export class World {
     // Whoever flies needs to know where the roofs are, not what they look like.
     const relief = d.relief, top = d.meshes.roof, roofs = d.lod || !top ? undefined : { pos: top.pos, idx: top.idx };
     const walls = new Cells(24), decks = new Cells(24), lanes = new Cells(24), posts = new Cells(16), deckSegs: Loaded['deckSegs'] = [], laneSegs: Loaded['laneSegs'] = [], s = d.solid;
+    const paths = d.paths && new Cells(12);
+    if (paths && d.paths) {
+      const p = d.paths;
+      for (let i = 0; i < p.length; i += p[i] + 2) {
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+        for (let j = i + 2; j < i + 2 + p[i]; j += 2) {
+          x0 = Math.min(x0, p[j]); z0 = Math.min(z0, p[j + 1]); x1 = Math.max(x1, p[j]); z1 = Math.max(z1, p[j + 1]);
+        }
+        paths.add(i, x0, z0, x1, z1, 0);
+      }
+    }
     const drifts = d.drifts && new Cells(2);
     if (drifts && d.drifts) {
       const { pos: p, idx } = d.drifts;
@@ -375,13 +432,22 @@ export class World {
       lanes.add(laneSegs.length, c[i], c[i + 1], c[i + 2], c[i + 3], c[i + 4]);
       laneSegs.push({ road: { pts: new Float32Array([c[i], 0, c[i + 1], c[i + 2], 0, c[i + 3]]), rank: 1, half: 0, walk: c[i + 4], verge: 0, oneway: 0, bridge: false }, i: 0 });
     }
-    for (let i = 0; i < d.fixed; i += 4) walls.add(i, s[i], s[i + 1], s[i + 2], s[i + 3], 2);
-    for (let i = d.fixed + 4; i < s.length; i += 12) walls.add(i, s[i], s[i + 1], s[i + 2], s[i + 3], 3);
+    // The far corner of a parked pickup can reach just over 3.2 metres.
+    for (let i = 0; i < d.firm; i += 4) walls.add(i, s[i], s[i + 1], s[i + 2], s[i + 3], 3.3);
+    if (d.cars.length) clearWalls(d, this.region.cc, walls);
+    for (let i = d.firm; i < d.fixed; i += 4) walls.add(i, s[i], s[i + 1], s[i + 2], s[i + 3], 2);
+    for (let i = d.fixed + 4; i < d.solid.length; i += 12) walls.add(i, s[i], s[i + 1], s[i + 2], s[i + 3], 3);
     for (const road of d.roads) if (road.bridge) for (let i = 0; i + 5 < road.pts.length; i += 3) {
       decks.add(deckSegs.length, road.pts[i], road.pts[i + 2], road.pts[i + 3], road.pts[i + 5], road.half + 1);
       deckSegs.push({ road, i });
     }
-    const next: Loaded = { data: d, retry: performance.now() + (d.missing === LATE ? 60000 : 5000), group, walls, decks, deckSegs, lanes, laneSegs, posts, drifts, names: new Names(d.streets), relief, roofs };
+    const next: Loaded = { data: d, retry: performance.now() + (d.missing === LATE ? 60000 : 5000), group, walls, decks, deckSegs, lanes, laneSegs, posts, paths, drifts, names: new Names(d.streets), relief, roofs };
+    if (d.channel) {
+      const p = d.channel, cells = next.channel = new Cells(5);
+      for (let i = 0; i < p.length; i += 10) cells.add(i, Math.min(p[i+1], p[i+4], p[i+7]), Math.min(p[i+3], p[i+6], p[i+9]), Math.max(p[i+1], p[i+4], p[i+7]), Math.max(p[i+3], p[i+6], p[i+9]), 0);
+      const a = d.abutments;
+      if (a) for (let i = 0; i < a.length; i += 4) cells.add(~i, a[i] - d.x, a[i+1] - d.z, a[i+2] - d.x, a[i+3] - d.z, 2);
+    }
     // A landmark that came late brings its own ground and has to stand on it.
     if (old && !old.data.lod && !d.lod && rider && !(before & REPLAN) && this.shifts(old, next, rider)) { d.map?.close(); return; }
     if (old) {
@@ -431,7 +497,7 @@ export class World {
     if (!grown) { d.missing! |= SURVEY; t.retry = 0; return; }
     const both = (a: Float32Array, b: Float32Array) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; }, had = d.posts.length;
     d.missing! &= ~LATE;
-    d.trees = grown.trees; d.forms = grown.forms.length ? grown.forms : undefined; d.yard = both(d.yard, grown.yard); d.posts = both(d.posts, grown.posts); d.relief = t.relief = grown.relief; d.late = performance.now();
+    d.trees = grown.trees; d.groves = grown.groves; d.forms = grown.forms.length ? grown.forms : undefined; d.yard = both(d.yard, grown.yard); d.posts = both(d.posts, grown.posts); d.relief = t.relief = grown.relief; d.late = performance.now();
     for (let i = had; i < d.posts.length; i += 4) t.posts.add(i, d.posts[i], d.posts[i + 1], d.posts[i], d.posts[i + 1], this.trunks ? 2.5 : 1.5);
     stand(d);
     for (const [name, m] of Object.entries(meshes) as [Layer, Mesh | undefined][]) if (m) {
@@ -480,7 +546,7 @@ export class World {
   tile(x: number, z: number): Loaded | undefined { const [i, j] = tileAt(this.origin, x, z); return this.tiles.get(`${i}/${j}`); }
   /** Tiles whose houses may reach this point. */
   *around(x: number, z: number, pad: number): Generator<Loaded> {
-    for (const t of this.tiles.values()) { const d = t.data; if (d.lod === 0 && x > d.x - pad && z > d.z - pad && x < d.x + d.size + pad && z < d.z + d.size + pad) yield t; }
+    for (const t of this.tiles.values()) if (nearby(t.data, x, z, pad)) yield t;
   }
   *locals(): Generator<Local> {
     // Keep the first search's order, but the finished squares know the buildings too.
@@ -497,6 +563,23 @@ export class World {
     if (!test) this.fields.set(d, test = reserved(d.fields));
     return test(x - d.x, z - d.z);
   }
+  /** The street grid bridges the excavation. Below it use the actual triangles, including steps and stones. */
+  private channel(t: Loaded, x: number, z: number) {
+    const p = t.data.channel!;
+    x -= t.data.x; z -= t.data.z;
+    let hit;
+    for (const i of t.channel!.get(x, z)) {
+      if (i < 0) continue;
+      const ax = p[i+1], az = p[i+3], bx = p[i+4] - ax, bz = p[i+6] - az, cx = p[i+7] - ax, cz = p[i+9] - az;
+      const det = bx * cz - cx * bz;
+      if (!det) continue;
+      const u = ((x - ax) * cz - (z - az) * cx) / det, v = ((z - az) * bx - (x - ax) * bz) / det;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      const y = p[i+2] * (1 - u - v) + p[i+5] * u + p[i+8] * v;
+      if (!hit || y > hit.y) hit = { y, wet: !!p[i] };
+    }
+    return hit;
+  }
   /** What landmarks have filled up between the hills and their streets. */
   private beds: { x: number; z: number; fill: ReturnType<typeof filling> }[];
   land(x: number, z: number): number {
@@ -507,6 +590,8 @@ export class World {
   private bare(x: number, z: number): number {
     const t = this.tile(x, z);
     if (!t) return 0;
+    const channel = t.channel && this.channel(t, x, z);
+    if (channel) return channel.y;
     const d = t.data, c = d.size / d.cells;
     const u = (x - d.x) / c, v = (z - d.z) / c, y = gridHeight(d.heights, d.cells, u, v);
     // A single triangle can carry both a street and the cut slope beside it.
@@ -518,24 +603,54 @@ export class World {
   }
   /** The ground, or the water where there is some. */
   bed(x: number, z: number): number {
-    const d = this.tile(x, z)?.data;
+    const t = this.tile(x, z), d = t?.data, channel = t?.channel && this.channel(t, x, z);
+    if (channel) return channel.y;
     // A finer road grid leaves the water at its original resolution.
     if (d?.level && this.wet(x, z)) { const w = Math.sqrt(d.level.length), v = d.level[Math.round(((z - d.z) / d.size) * (w - 1)) * w + Math.round(((x - d.x) / d.size) * (w - 1))]; if (v === v) return v; }
     return this.land(x, z);
   }
   /** How far the surface lies above the bare ground here: pavements are a step higher than the roadway. */
   rise(x: number, z: number): number {
+    const t = this.tile(x, z);
+    if (t?.channel && this.channel(t, x, z)) return 0;
     const own = this.floors.rise(x, z);
     return own ?? this.streetRise(x, z);
   }
   private streetRise(x: number, z: number) {
+    const path = this.pathRise(x, z);
+    // The rounded ends of a street or forecourt can reach past the drawn edge.
+    if (path) return path;
     let up = 0;
-    for (const [road, d, half] of this.lanesAt(x, z)) {
-      if (road.rank && d < half) return RISE.road;
-      if (road.gravel && d < half + .75) up = Math.max(up, road.gravel);
-      if (d < half + road.walk) up = Math.max(up, road.rank ? RISE.walk : RISE.foot);
+    // Both wheels of every car ask this. Avoid creating an iterator and
+    // a tuple for each piece of street under the wheel.
+    for (const t of this.tiles.values()) {
+      if (!nearby(t.data, x, z, 12)) continue;
+      for (const id of t.lanes.get(x, z)) {
+        const { road, d, half } = distanceToLane(t.laneSegs[id], x, z);
+        if (!road.rank) continue;
+        if (d < half) return RISE.road;
+        if (road.gravel && d < half + .75) up = Math.max(up, road.gravel);
+        if (d < half + road.walk) up = Math.max(up, RISE.walk);
+      }
     }
     return up;
+  }
+  /** Follow the paving, including round ends and gaps where the map line continues across a square. */
+  pathRise(x: number, z: number) {
+    const t = this.tile(x, z), p = t?.data.paths;
+    if (!p || !t.paths) return 0;
+    const k = t.data.fitScale ?? 1;
+    x = (x - t.data.x) / k; z = (z - t.data.z) / k;
+    let up = 0;
+    next: for (const i of t.paths.get(x, z)) {
+      // Streets follow the paths in each cell. Away from a path use the ordinary road rules.
+      if (!up && p[i + 1] < 0) break;
+      const end = i + 2 + p[i];
+      for (let j = i + 2, a = end - 2; j < end; a = j, j += 2)
+        if ((p[j] - p[a]) * (z - p[a + 1]) < (p[j + 1] - p[a + 1]) * (x - p[a])) continue next;
+      up = Math.max(up, Math.abs(p[i + 1]));
+    }
+    return up / 1000;
   }
   private floors: Floors;
   /** Whether a landmark has paved this place itself. */
@@ -550,12 +665,14 @@ export class World {
   /** The streets around a point, how far their middle is away, and half their width there. */
   private *lanesAt(x: number, z: number): Generator<[Road, number, number]> {
     for (const t of this.around(x, z, 12)) for (const id of t.lanes.get(x, z)) {
-      const { road, i } = t.laneSegs[id], p = road.pts, dx = p[i + 3] - p[i], dz = p[i + 5] - p[i + 2], k = Math.min(1, Math.max(0, ((x - p[i]) * dx + (z - p[i + 2]) * dz) / (dx * dx + dz * dz || 1)));
-      yield [road, Math.hypot(p[i] + dx * k - x, p[i + 2] + dz * k - z), halfOf(road, i, k)];
+      const { road, d, half } = distanceToLane(t.laneSegs[id], x, z);
+      yield [road, d, half];
     }
   }
   /** What the wheels roll on there. */
   surface(x: number, z: number): Surface {
+    const t = this.tile(x, z);
+    if (t?.channel && this.channel(t, x, z)) return 'slabs';
     const own = this.floors.find(x, z);
     if (own) return own.q.kind < SETTS ? 'walk' : 'setts';
     let on: Surface = 'open';
@@ -581,10 +698,44 @@ export class World {
       if (h !== undefined && ((typeof h === 'number' ? h : h.y) >= ground || floor.cut)) return h;
     }
   }
+  // Fit only cars close enough to see or hit, once their make and the
+  // neighbouring streets are known. Keep the wheel travel beside each pose.
+  private springs = new WeakMap<Float32Array, Map<number, number | null>>();
+  canPark(cars: Float32Array, i: number) { return this.park(cars, i) !== null; }
+  park(cars: Float32Array, i: number) {
+    if (!this.space(cars, i)) return null;
+    let list = this.springs.get(cars);
+    if (!list) this.springs.set(cars, list = new Map());
+    const have = list.get(i);
+    if (have !== undefined) return have;
+    const x = cars[i], z = cars[i + 2], kind = kindOf(this.region.cc, cars[i + 5], true);
+    // A later square may bring the other end of a deck or the other axle.
+    const t = this.tile(x, z);
+    if (!t || t.data.lod) return null;
+    const d = t.data, a = d.cars;
+    // A parking aisle can extend past the map square that generated it.
+    // If both squares filled the bay, prefer the car from its own square.
+    let held = false;
+    if (cars !== a) for (const j of t.walls.get(x, z)) if (j >= d.fixed) {
+      const k = (j - d.fixed - 4) / 12 * 7;
+      if (a[k] === x && a[k + 2] === z && a[k + 5] === cars[i + 5]) { held = false; break; }
+      if ((a[k] - x) ** 2 + (a[k + 2] - z) ** 2 < 4) held = true;
+    }
+    if (held) return null;
+    const edge = Math.min(x - d.x, z - d.z, d.x + d.size - x, d.z + d.size - z) <= 12;
+    if (edge && !this.stands(x, z, 2.3)) return null;
+    const fit = stance(this, x, z, cars[i + 3], this.land(x, z) + RISE.road, tyres[kind], true);
+    if (fit) { cars[i + 1] = fit[0]; cars[i + 4] = fit[1]; cars[i + 6] = fit[2]; }
+    const travel = fit?.[3] ?? null;
+    if (!edge) list.set(i, travel);
+    return travel;
+  }
+
   /** A model's walkway replaces the map's parking spaces. Test the same car
    * when placing the model and when checking its three solid lines. */
-  canPark(cars: Float32Array, i: number) {
+  private space(cars: Float32Array, i: number) {
     if (this.shut?.(cars[i], cars[i + 2]) || this.floors.find(cars[i], cars[i + 2])?.q.clear) return false;
+    if (this.indoorSpace(cars[i], cars[i + 2], cars, i)) return false;
     if (!this.walkways.length) return true;
     const x = cars[i], z = cars[i + 2], h = parkedBody(this.region.cc, cars[i + 5]).long / 2, dx = h * Math.sin(cars[i + 3]), dz = h * Math.cos(cars[i + 3]);
     for (const side of [0, -1, 1]) if (this.walkways.some((w) => w(x + dx * side, z - dz * side, -Infinity, Infinity) !== undefined)) return false;
@@ -624,7 +775,7 @@ export class World {
     };
     let sum = 0, weight = 0, inside = 0;
     let rise = this.rise(x, z), best = this.land(x, z) + rise, deck = false, end = -Infinity;
-    for (const t of this.around(x, z, 12)) for (const id of t.decks.get(x, z)) {
+    for (const t of this.tiles.values()) if (nearby(t.data, x, z, 12)) for (const id of t.decks.get(x, z)) {
       const { road, i } = t.deckSegs[id], p = road.pts, dx = p[i + 3] - p[i], dz = p[i + 5] - p[i + 2], l = dx * dx + dz * dz || 1;
       const k = ((x - p[i]) * dx + (z - p[i + 2]) * dz) / l;
       // Cover the outside of a bend. Two streets meeting at an angle can leave a wider wedge.
@@ -638,7 +789,9 @@ export class World {
         if (road.tunnel === 'ramp' || y < h + 2.5) return { y: h, deck: true, rise: 0, tunnel: road.tunnel };
         continue;
       }
-      const h = p[i + 1] + (p[i + 4] - p[i + 1]) * q + 0.08;
+      // The extra reach at bridge joints would lift a passing wheel beside the last step.
+      if (road.steps && (q !== k || off > half)) continue;
+      const h = p[i + 1] + (p[i + 4] - p[i + 1]) * q + (road.steps ? 0 : 0.08);
       // Where two sloping streets overlap, weight each by the distance left
       // to its edge. The extended ends only fill the outside of a high turn.
       if (road.raised && road.frontage) {
@@ -709,21 +862,29 @@ export class World {
   wet(x: number, z: number): boolean {
     const t = this.tile(x, z);
     if (!t) return false;
+    const channel = t.channel && this.channel(t, x, z);
+    if (channel) return channel.wet;
     const d = t.data, i = Math.floor(((x - d.x) / d.size) * WET), j = Math.floor(((z - d.z) / d.size) * WET);
     return d.wet[j * WET + i] === 1;
   }
   /** Closed outlines, concatenated by bodiesOf. Test each on its own so overlapping
    * parts of a building don't make a courtyard. The collision solver only sees edges. */
   indoors(x: number, z: number) {
-    const s = this.bodies;
-    let start = 0, inside = false;
-    for (let i = 0; i < s.length; i += 4) {
-      const a = s[i], b = s[i + 1], c = s[i + 2], d = s[i + 3];
-      if (b > z !== d > z && x < a + (c - a) * (z - b) / (d - b)) inside = !inside;
-      if (c === s[start] && d === s[start + 1]) {
-        if (inside) return true;
-        start = i + 4;
+    return this.indoorSpace(x, z);
+  }
+  private indoorSpace(x: number, z: number, cars?: Float32Array, k = 0) {
+    const rings = this.outlines.get(x, z), s = this.bodies;
+    if (!rings.length) return false;
+    const hits = cars && parkedBox(this.region.cc, cars, k, 1.5);
+    for (const start of rings) {
+      let inside = false;
+      for (let i = start; i < s.length; i += 4) {
+        const a = s[i], b = s[i + 1], c = s[i + 2], d = s[i + 3];
+        if (b > z !== d > z && x < a + (c - a) * (z - b) / (d - b)) inside = !inside;
+        if (hits?.(a, b, c, d)) return true;
+        if (c === s[start] && d === s[start + 1]) break;
       }
+      if (inside) return true;
     }
     return false;
   }
@@ -768,7 +929,7 @@ export class World {
     return this.trunks?.get(`${a[i]},${a[i + 1]}`) ?? a[i + 2];
   }
   /** Moves a point out of the walls, trees, posts and parked cars it touches. Returns how hard it touched. Who is off the ground clears what is lower. */
-  push(p: { x: number; z: number }, r: number, clear = 0, /** Walls that end below this height do not count. With Infinity those of houses never do. */ above = -Infinity): number {
+  push(p: Probe, r: number, clear = 0, /** Walls that end below this height do not count. With Infinity those of houses never do. */ above = -Infinity, parked = this.parked): number {
     let hit = 0;
     for (let go = 0; go < 3; go++) {
       let deep = 0, nx = 0, nz = 0;
@@ -793,14 +954,20 @@ export class World {
           if (above > -1e6 && above < Infinity) { const q = Math.sqrt(l), sx = (-dz / q) * 1.6, sz = (dx / q) * 1.6, mx = s[i] + dx * k, mz = s[i + 1] + dz * k; if (this.top(mx + sx, mz + sz) < above && this.top(mx - sx, mz - sz) < above) return; }
           deep = r - d; const q = d || 1; nx = d ? ex / q : -dz; nz = d ? ez / q : dx; }
       };
-      for (const t of this.around(p.x, p.z, 60)) for (const i of t.walls.get(p.x, p.z)) {
-        const { solid, fixed } = t.data;
-        // Whoever rides on a deck is above fences and cars.
-        if (i >= t.data.firm ? clear >= 1.6 : above === Infinity) continue;
-        if (i < fixed) touch(solid, i);
-        else {
-          const car = this.carAt(t.data, i, p.x, p.z, r);
-          if (car && car.depth > deep) { deep = car.depth; nx = car.x; nz = car.z; }
+      for (const t of this.around(p.x, p.z, 60)) {
+        const { solid, fixed, abutments } = t.data;
+        // A wheel on the deck crosses the very wall that stops one underneath.
+        if (t.channel && abutments && clear < 1.6 && this.channel(t, p.x, p.z)) {
+          for (const i of t.channel.get(p.x - t.data.x, p.z - t.data.z)) if (i < 0) touch(abutments, ~i);
+        }
+        for (const i of t.walls.get(p.x, p.z)) {
+          // Whoever rides on a deck is above fences and cars.
+          if (i >= t.data.firm ? clear >= 1.6 : above === Infinity) continue;
+          if (i < fixed) touch(solid, i);
+          else if (parked) {
+            const car = this.carAt(t.data, i, p, r);
+            if (car && car.depth > deep) { deep = car.depth; nx = car.x; nz = car.z; }
+          }
         }
       }
       if (above < Infinity) for (const i of this.still.get(p.x, p.z)) touch(this.bodies, i);
@@ -844,15 +1011,12 @@ export class World {
 
   /** Project onto the long and short axes. A flat tailgate pushes straight back,
    * even between the sides of an open bed or when the car appears around us. */
-  private carAt(d: TileData, i: number, x: number, z: number, r: number) {
-    const k = (i - d.fixed - 4) / 12 * 7, a = d.cars, dx = x - a[k], dz = z - a[k + 2];
-    if (!this.parked || dx * dx + dz * dz > (4 + r) ** 2) return;
-    const { long, wide } = parkedBody(this.region.cc, a[k + 5]), fx = Math.sin(a[k + 3]), fz = -Math.cos(a[k + 3]);
-    const along = dx * fx + dz * fz, across = dz * fx - dx * fz;
-    const end = long / 2 + r - Math.abs(along), side = wide / 2 + r - Math.abs(across);
-    if (end <= 0 || side <= 0 || !this.canPark(a, k)) return;
-    const e = (end < side ? along : across) < 0 ? -1 : 1;
-    return end < side ? { depth: end, x: fx * e, z: fz * e } : { depth: side, x: -fz * e, z: fx * e };
+  private carAt(d: TileData, i: number, p: Probe, r: number) {
+    const k = (i - d.fixed - 4) / 12 * 7, a = d.cars, dx = p.x - a[k], dz = p.z - a[k + 2];
+    if (!plan.cars || dx * dx + dz * dz > (4 + r) ** 2) return;
+    const { long, wide } = parkedBody(this.region.cc, a[k + 5]);
+    const hit = contact(p, r, a[k], a[k + 2], a[k + 3], long / 2, wide);
+    if (hit && this.canPark(a, k)) return hit;
   }
 
   /** Metres to the nearest house, up to four 24 m cells across. A pit in the pavement takes a small tree only. */
@@ -869,12 +1033,12 @@ export class World {
   }
 
   /** How far one gets on a straight line from a to b, from 0 to 1, before a wall or a parked car comes closer than r. */
-  reach(ax: number, az: number, bx: number, bz: number, r: number): number {
+  reach(ax: number, az: number, bx: number, bz: number, r: number, parked = this.parked): number {
     const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 0.2);
     const free = (k: number) => {
       const x = ax + (bx - ax) * k, z = az + (bz - az) * k;
       for (const t of this.around(x, z, 60)) for (const i of t.walls.get(x, z)) {
-        if (i >= t.data.fixed ? this.carAt(t.data, i, x, z, r) : (this.parked || i < t.data.firm) && gap2(t.data.solid, i, x, z) <= r * r) return false;
+        if (i >= t.data.fixed ? parked && this.carAt(t.data, i, { x, z }, r) : (parked || i < t.data.firm) && gap2(t.data.solid, i, x, z) <= r * r) return false;
       }
       for (const i of this.still.get(x, z)) if (gap2(this.bodies, i, x, z) <= r * r) return false;
       return true;
@@ -885,6 +1049,24 @@ export class World {
 
   /** The street one rides along or, for somebody who stands across it, the one right here. */
   street(x: number, z: number, dx: number, dz: number): string { const n = this.tile(x, z)?.names; return n?.at(x, z, dx, dz, 22) || n?.at(x, z, dx, dz, 14, 0) || ''; }
+
+  /** At a fork favour the street straight ahead over one a little closer. A stop may look
+   * across its street. Then name that one and not a parallel to the view further off than
+   * half of the widest avenue. */
+  address(x: number, z: number, dx: number, dz: number, still = false) {
+    const names = this.tile(x, z)?.names, across = still && !names?.at(x, z, dx, dz, 16) && names?.at(x, z, dx, dz, 14, 0);
+    const street = names?.at(x, z, dx, dz, 4, 0.99) || across || this.street(x, z, dx, dz);
+    // "At" reaches as far as the corners, which can lie in the next square. Between two junctions name the closest.
+    let best = Infinity, cross = '', far = 160 ** 2, near = '';
+    if (street) for (const t of this.around(x, z, 160)) for (const k of t.data.corners) {
+      if (k.a !== street && k.b !== street) continue;
+      const d = (x - k.x) ** 2 + (z - k.z) ** 2, other = k.a === street ? k.b : k.a;
+      if (d < best && d <= k.reach ** 2) { best = d; cross = other; }
+      if (d < far) { far = d; near = other; }
+    }
+    if (street && !cross && names) cross = names.junction(x, z, street);
+    return { street, cross, near };
+  }
 
   ridingOffset(r: Road, back = false) { return ridingOffset(r, this.region.left, back); }
   crossing(x: number, z: number, heading?: number, named?: (dx: number, dz: number) => boolean) {

@@ -150,32 +150,56 @@ vec3 setts_(vec2 p, bool arcs, vec3 c, vec2 dx, vec2 dy) {
 const KINDS = /* glsl */ `
 struct Look { vec3 c; vec2 n; float r; float hold; };
 Soil plain_() { return Soil(vec3(1.), vec2(0.), .85, .5); }
-/** Asphalt. live: 1 on the lanes, 0 at the kerb and wherever nobody drives. g: along the street and across it from its middle, wide: half its width. pp: half a pixel in g. */
-Look tarmac(vec2 at, vec2 g, float wide, float live, vec2 pp, bool close_) {
+vec2 gRoad;
+/** Asphalt. live: 1 on the lanes, 0 at the kerb and wherever nobody drives. across: from the middle of the street, wide: half its width. pp: half a pixel along and across. */
+Look tarmac(vec2 at, float across, float wide, float live, vec2 pp, bool close_) {
   Soil s = plain_(); if (close_) s = sunk_(TARMAC, at, .005);
-  float large = fbm(at * .045), mid = vnoise(at * .31 + 5.), small_ = vnoise(at * 1.7 + 2.); Look o; o.hold = .22 + .3 * (1. - s.h);
-  o.c = vec3(.124, .119, .111) * mix(vec3(1.), s.rel, .95) * (.7 + .46 * large + .16 * mid + .06 * small_); o.n = s.n * .85; o.r = .8 - .1 * s.h;
-  if (gLevel > 0. && uWet > .01) o.hold += .62 * gLevel * smoothstep(.6, .74, vnoise(at * .17 + 60.) * .85 + .15 * vnoise(at * 1.1 + 4.)); // and wherever it has sunk
+  // The age of a stretch of paving, then the smaller scuffs and stains. Turn the grids against one another.
+  vec2 p = spin(at, .63);
+  float detail = 1. - smoothstep(.12, .4, max(length(gX), length(gY)));
+  float age = smoothstep(.18, .82, vnoise(p * .019 + 5.)), mid = vnoise(spin(at, -.39) * .083), grit = vnoise(p * .67), small_ = mix(.5, vnoise(at * 2.3), detail); Look o;
+  o.c = vec3(.124, .119, .111) * mix(vec3(1.), s.rel, .95) * (.68 + .35 * age + .19 * mid + .12 * grit + .06 * small_);
+  o.n = s.n * .85; o.r = .8 - .1 * s.h; o.hold = .22 + .3 * (1. - s.h);
+  if (gLevel > 0. && uWet > .01) o.hold += .62 * gLevel * smoothstep(.61, .77, vnoise(at * .17 + 60.) * .68 + .2 * grit + .12 * mid);
+  // The roughness channel holds cracks, already turned and blended with the gravel.
+  float worn = smoothstep(.42, .88, age * .55 + mid * .45), net = detail * worn * (1. - smoothstep(.23, .46, s.r));
+  float spill = smoothstep(.67, .84, .46 * grit + .38 * small_ + .16 * mid);
+  o.c *= 1. - .34 * spill - .44 * net; o.r -= .18 * spill; o.hold += .12 * net;
   if (live > .001) {
-    float lanes = max(1., floor(wide * 2. / 3.3 + .4)), one = wide * 2. / lanes, lane = floor((g.y + wide) / one), y = (fract((g.y + wide) / one) - .5) * one, own = h21(vec2(lane, 3.));
-    // Tyres polish two tracks and leave rubber beside them; what drips from engines darkens the middle.
-    float track = exp(-pow(abs((abs(y) - .82) / .3), 2.)), oil = exp(-pow(abs(y / .36), 2.)) * (.5 + vnoise(vec2(g.x * .13, lane + 7.))), streak = vnoise(vec2(g.x * .05 + own * 9., g.y * 2.7)) - .5 + .5 * (vnoise(vec2(g.x * .16, g.y * 8.)) - .5);
-    o.c *= 1. + live * (.1 * track - .17 * oil + .2 * streak); o.r -= live * .08 * track; o.hold -= live * (.2 * track + .05);
-    // Where the street was opened for a pipe it was closed again with a patch, and its edge was sealed.
-    vec2 cell = vec2(floor(g.x / 13.), lane); float h = h21(cell + 3.);
-    if (h < .3) { vec2 q = vec2(g.x - (cell.x + .5 + (h * 3.3 - .5) * .4) * 13., y - (h21(cell) - .5) * .8), half_ = vec2(.8 + 3.6 * h21(cell + 9.), .5 + .7 * h21(cell + 5.)); q = abs(q + .02 * (vnoise(at * 3.) - .5)) - half_; float d = max(q.x, q.y), e = max(pp.x, pp.y) + .004, in_ = (1. - smoothstep(-e, e, d)) * live; o.c *= mix(1., h < .19 ? .74 : 1.16, in_); o.c = mix(o.c, vec3(.028), .8 * live * ink(d, .03, e)); o.r = mix(o.r, .55, live * ink(d, .03, e)); }
-    // Cracks: along the seam between two lanes, across the street every so often, and here and there a long one that goes its own way. Some are sealed with tar.
-    float seam = (lane + step(0., y)) * one - wide + .22, side = floor((g.y + wide) / one + .5), black = 0., tar = 0.;
-    { float on = smoothstep(.44, .5, vnoise(vec2(g.x * .024, side * 3.1 + 2.))), d = g.y - seam - stray(g.x, side) * .5, sealed = step(.55, vnoise(vec2(g.x * .013, side + 40.))); black = max(black, on * (1. - sealed) * ink(d, .006 + .008 * vnoise(vec2(g.x * 3., 1.)), pp.y)); tar = max(tar, on * sealed * ink(d, .03 + .02 * vnoise(vec2(g.x * 1.4, 4.)), pp.y + .003)); }
-    { float i = floor(g.x / 19.), k = h21(vec2(i, 17.)), d = g.x - (i + .25 + .5 * k) * 19. - stray(g.y, i) * 1.3; if (k < .62) { float w = ink(d, k < .3 ? .036 : .008, pp.x + .002); if (k < .3) tar = max(tar, w); else black = max(black, w * smoothstep(-.2, .5, g.y * (k > .46 ? 1. : -1.) + wide * .5)); } }
-    { float i = floor(g.x / 58.), k = h21(vec2(i, 23.)), u = fract(g.x / 58.), d = g.y - (k - .5) * wide - (vnoise(vec2(g.x * .085, 61.)) - .5) * 3.4 - stray(g.x, 71.) * .8; if (k < .5) { float on = smoothstep(.02, .1, u) * (1. - smoothstep(.8, .95, u)); black = max(black, on * ink(d, .009 + .008 * vnoise(vec2(g.x * 2., 8.)), pp.y)); } }
-    // Old asphalt breaks into a net.
-    float worn = smoothstep(.7, .8, vnoise(at * .055 + 70.)) * live;
-    if (worn > 0. && close_) { float net = textureGrad(uSoilN, vec3(spin(at, .6) / 3.7, float(TARMAC)), spin(gX, .6) / 3.7, spin(gY, .6) / 3.7).b; black = max(black, worn * .75 * (1. - smoothstep(.22, .42, net))); o.c *= 1. + .1 * worn; }
-    if (gLevel > 0.) o.hold += .6 * gLevel * live * track * smoothstep(.55, .72, vnoise(vec2(g.x * .13, lane * 5. + own * 30.))); // water stands in the ruts
+    // Distance along a way starts over at a map cut. Keep only distance across it and put all the wear in world metres.
+    float lanes = max(1., floor(wide * 2. / 3.3 + .4)), one = wide * 2. / lanes, lane = (abs(across) + wide) / one, y = abs(fract(lane) - .5) * one;
+    float track = exp(-pow(abs(y - .82) / .32, 2.)), oil = exp(-pow(y / .4, 2.));
+    float rut = vnoise(p * .13 + floor(lane) * 7.), streak = vnoise(at * .07 + abs(across) * vec2(2.3, 1.1)) - .5;
+    o.c *= 1. + live * (.12 * track - .2 * oil * (.35 + rut) + .16 * streak);
+    o.r -= live * .08 * track; o.hold -= live * (.2 * track + .05);
+    o.hold += .6 * gLevel * live * track * smoothstep(.55, .72, rut);
+    // A cut for a pipe lies square to the lane. Leave room for its corners even at the greatest shift.
+    vec2 cell = floor(p / 14.); float h = h21(cell + 3.);
+    if (h < .56) {
+      vec2 v = spin(p - (cell + .5) * 14. + (vec2(h21(cell), h21(cell + 7.)) - .5) * 4.8, -.63);
+      vec2 q = vec2(dot(v, gRoad), dot(v, vec2(-gRoad.y, gRoad.x)));
+      q = abs(q) + .03 * (small_ - .5) - vec2(.8 + 3.2 * h21(cell + 9.), .45 + .75 * h21(cell + 5.));
+      vec2 e = pp + .004, inside = 1. - smoothstep(-e, e, q);
+      float seal = live * detail * max(ink(q.x, .024, e.x) * inside.y, ink(q.y, .024, e.y) * inside.x);
+      o.c *= mix(1., h < .4 ? .68 : 1.16, inside.x * inside.y * live * detail);
+      o.c = mix(o.c, vec3(.028), .8 * seal); o.r = mix(o.r, .55, seal);
+    }
+    // The seam between lanes, sometimes sealed. Here and there a split works its way across the road.
+    float side = floor(lane + .5) * one - wide;
+    float on = smoothstep(.33, .55, vnoise(at * .043 + side)), sealed = smoothstep(.47, .56, vnoise(p * .024 + side + 40.));
+    vec2 drift = vec2(vnoise(at * .34) - .5, grit - .5) * vec2(.31, .22) + .05 * (small_ - .5);
+    float d = abs(across + dot(drift, gRoad)) - side - .13 * min(1., side);
+    float black = on * (1. - sealed) * ink(d, .007 + .008 * small_, pp.y), tar = on * sealed * ink(d, .023 + .019 * grit, pp.y + .003);
+    vec2 i = floor(at / 21.); float k = h21(i + 17.);
+    if (k < .74) {
+      vec2 v = at - (i + .5) * 21. + (vec2(k / .74, h21(i)) - .5) * 6.;
+      float t = dot(v, vec2(-gRoad.y, gRoad.x));
+      float split = dot(v + .32 * (vec2(grit, vnoise(at * .58)) - .5) + .07 * (small_ - .5), gRoad);
+      float w = detail * ink(split, k < .38 ? .032 : .01, pp.x + .003) * (1. - smoothstep(4., 7., abs(t)));
+      if (k < .38) tar = max(tar, w); else black = max(black, w);
+    }
     o.c = mix(o.c, vec3(.012), .85 * live * black); o.hold += live * .35 * black; o.c = mix(o.c, vec3(.022, .021, .021), .9 * live * tar); o.r = mix(o.r, .5, live * tar); o.n *= 1. - .7 * live * tar;
   }
-  float spill = smoothstep(.76, .83, vnoise(at * .55 + 5.)) * smoothstep(.5, .75, vnoise(at * 2.3)); o.c *= 1. - .4 * spill; o.r -= .22 * spill;
   return o;
 }
 /** Poured concrete in panels one metres long and wide. tone: how light. pp: half a pixel in g. */
@@ -229,8 +253,14 @@ const SURFACE = /* glsl */ `
   gUp = normalize(vNormal * mat3(viewMatrix)); gEye = normalize((vec4(vViewPosition, 0.) * viewMatrix).xyz); gFar = dist;
   float big = vnoise(at * .09), fine = 1. - smoothstep(12., 45., dist), upright = step(abs(gUp.y), .5); gLevel = 1. - smoothstep(.018, .06, length(gUp.xz) / max(gUp.y, .1));
   vec2 pp = fwidth(vGrid), atX = dFdx(at), atY = dFdy(at), gridX = dFdx(vGrid), gridY = dFdy(vGrid); bool close_ = dist < 170.; Skin s; s.rel = vec3(1.); s.n = vec2(0.); s.r = .85; gX = atX; gY = atY; pp = max(pp * .6, .0008);
+  // Follow a line of constant distance from the kerb. Camera space keeps the differences small and precise far from town.
+  vec2 along = ((dFdx(vViewPosition) * gridY.y - dFdy(vViewPosition) * gridX.y) * mat3(viewMatrix)).xz;
+  gRoad = along * inversesqrt(max(dot(along, along), 1e-20));
   float litter = 0., many = .035 + .3 * heaps(at); Look o = Look(c, vec2(0.), .9, .3); vec2 water = vec2(0.);
   float wet = .55 * .32 * smoothstep(.7, .84, vnoise(at * .21 + 80.)) + vnoise(at * .13 + 40.) * .27 + vnoise(at * .83 + 3.) * .13 + vnoise(at * 4.1) * .05;
+  #ifdef SNOW
+  float powder = smoothstep(.42, .79, abs(gUp.y) + (big - .5) * .18);
+  #endif
   // Only roofs, railings and retaining walls are drawn on both sides. Leave the whole street out of their shader.
   #ifndef DOUBLE_SIDED
   vec3 cv = kind > 8.5 && kind < 9.5 ? photo_(at, vGrid.y, atX, atY) : vec3(-1.);
@@ -255,7 +285,7 @@ const SURFACE = /* glsl */ `
     } else {
     Soil q = plain_(); if (close_) q = sunk_(PAVERS, m, .016); float tone = h21(floor(m / vec2(.7, 1.1)) + 3.), low = (1. - smoothstep(.2, .45, q.h)), mended = 0.; { vec2 cell = floor(m / vec2(11., 6.5)); float h = h21(cell + 9.); if (h < .16) { vec2 w = abs(m - (cell + .5 + (vec2(h21(cell), h21(cell + 4.)) - .5) * .4) * vec2(11., 6.5)) - vec2(.7 + 2.4 * h21(cell + 2.), .5 + h21(cell + 6.)); mended = 1. - smoothstep(-.01, .01, max(w.x, w.y)); } }
     vec3 b = c * mix(vec3(1.), mix(vec3(dot(q.rel, vec3(.3, .59, .11))), q.rel, .7), .95) * (.62 + .4 * fbm(at * .3) + .22 * vnoise(at * 1.7)) * (.94 + .12 * tone); b = mix(b, vec3(.09, .085, .078) * (.7 + .6 * q.h), .5 * low); b = mix(b, vec3(.05, .07, .02), .6 * low * smoothstep(.5, .7, vnoise(at * .4 + 4.)));
-    o = tarmac(at, vec2(0.), 5., 0., pp, close_ && mended > 0.); c = mix(b, o.c, mended * .9); slope = mix(vec2(q.n.x * gTurn.x + q.n.y * gTurn.y, q.n.y * gTurn.x - q.n.x * gTurn.y), o.n, mended); sRough = mix(.62 + .3 * low, o.r, mended); water = rain(wet, .3 + .5 * low); soak(water, .5, c, slope, sRough); litter = many * (1. + low); }
+    o = tarmac(at, 0., 5., 0., pp, close_ && mended > 0.); c = mix(b, o.c, mended * .9); slope = mix(vec2(q.n.x * gTurn.x + q.n.y * gTurn.y, q.n.y * gTurn.x - q.n.x * gTurn.y), o.n, mended); sRough = mix(.62 + .3 * low, o.r, mended); water = rain(wet, .3 + .5 * low); soak(water, .5, c, slope, sRough); litter = many * (1. + low); }
     gX = atX; gY = atY; gTurn = vec2(1., 0.);
   } else if (kind > 12.5 && kind < 15.5) { // setts
     bool arcs = kind > 13.5; vec3 t = setts_(arcs ? at : vGrid, arcs, c, arcs ? atX : gridX, arcs ? atY : gridY); Soil q = plain_(); if (close_) q = soil(CONCRETE, at * 1.6);
@@ -265,7 +295,18 @@ const SURFACE = /* glsl */ `
   #endif
   if (kind > 11.5 && kind < 12.5) { // quay walls: blocks of stone in courses, or poured concrete, dark and wet at the foot
     vec2 b = vec2(vGrid.x, vSpot.y); if (close_) s = skinOf(3, b, 2.4);
-    if (uOld > .5) { float row = floor(b.y / .46), x = b.x + .55 * mod(row, 2.) + .3 * h21(vec2(row, 1.)), one = floor(x / 1.1); vec2 e = vec2(.5 - abs(fract(x / 1.1) - .5), .5 - abs(fract(b.y / .46) - .5)) * vec2(1.1, .46); c *= .8 + .34 * h21(vec2(one, row)); c *= 1. - .55 * fine * (1. - smoothstep(.006, .022, min(e.x, e.y))); }
+    if (uOld > .5 || sub == 1.) {
+      float row = floor(b.y / .46), x = b.x + .55 * mod(row, 2.) + .3 * h21(vec2(row, 1.)), one = floor(x / 1.1);
+      vec2 e = vec2(.5 - abs(fract(x / 1.1) - .5), .5 - abs(fract(b.y / .46) - .5)) * vec2(1.1, .46);
+      float tone = h21(vec2(one, row));
+      c *= .8 + .34 * tone;
+      if (sub == 1.) {
+        c *= mix(vec3(1.), vec3(1.15, .94, .68), smoothstep(.72, .96, tone));
+        e += .012 * (vnoise(b * 22.) - .5);
+        slope += s.n * .55;
+      }
+      c *= 1. - .55 * fine * (1. - smoothstep(.006, .022, min(e.x, e.y)));
+    }
     else c *= 1. - .3 * fine * (1. - smoothstep(.01, .03, (.5 - abs(fract(b.x / 6.) - .5)) * 6.));
     c *= mix(vec3(1.), s.rel, .8) * (.72 + .4 * vnoise(b * vec2(1.7, .3)) + .1 * vnoise(b * 6.)); sRough = mix(.9, .5, uWet); c *= mix(1., .7, uWet);
   } else if (kind > 9.5 && kind < 12.5) { // kerbstones: granite or poured concrete, one after the other, chipped, dark from tyres and dirt at the foot
@@ -279,7 +320,7 @@ const SURFACE = /* glsl */ `
     bool street = sub > .5; float wide = street ? vTint.g * 255. / 8. : 5.;
     if (sub < 2.5) {
       bool gutter = sub > 1.5;
-      o = tarmac(at, gutter ? vec2(0.) : vGrid, gutter ? 5. : wide, street && !gutter ? smoothstep(1.35, 2.1, wide - abs(vGrid.y)) : 0., pp, close_);
+      o = tarmac(at, vGrid.y, gutter ? 5. : wide, street && !gutter ? smoothstep(1.35, 2.1, wide - abs(vGrid.y)) : 0., pp, close_);
     }
     if (sub > 2.5) { // concrete panels with tar in the joints
       float lanes = max(1., floor(wide * 2. / 3.6 + .4)), one = wide * 2. / lanes; vec2 g = vec2(vGrid.x, vGrid.y + wide); o = concrete(at, g, vec2(4.6, one), .27, pp, fine, close_); vec2 d = (.5 - abs(fract(g / vec2(4.6, one)) - .5)) * vec2(4.6, one);
@@ -297,6 +338,10 @@ const SURFACE = /* glsl */ `
     if (uOld > .5) { if (close_) s = skinOf(2, vGrid, 2.4); c *= s.rel * (.78 + .3 * big + .12 * vnoise(at * .7)); slope = s.n * .8; sRough = clamp(s.r + .1, .5, 1.); water = rain(wet, .34); }
     else { o = concrete(at, vGrid, vec2(1.5), .37 * clamp(c.g / .38, .8, 1.15), pp, fine, close_); c = o.c; slope = o.n; sRough = o.r; water = rain(wet, o.hold); }
     soak(water, .55, c, slope, sRough); litter = many * .7;
+  #ifdef SNOW
+  } else if (powder == 1. && (kind == 2. || (kind == 3. && sub == 3.) || (kind == 9. && cv.x <= .1))) {
+    // Full snow replaces the colour, bumps and roughness of grass and forest litter.
+  #endif
   } else if (kind > 8.5 && (cv.z > .5 || cv.x > -.5)) { // open ground, as seen from above or guessed from the map
     bool guess = cv.z > .5;
     float soft = clamp((length(atX) + length(atY)) * .2, .02, .3), pv = smoothstep(.5 - soft, .5 + soft, cv.x + (vnoise(at * 1.7) - .5) * (guess ? .1 : .16) * fine);
@@ -305,7 +350,7 @@ const SURFACE = /* glsl */ `
     if (pv > .01) {
       if (guess && cv.y > .5) { vec3 t = setts_(at, true, uStone, atX, atY); Soil q = plain_(); if (close_) q = soil(CONCRETE, at * 1.6); o = Look(uStone * mix(vec3(1.), pow(q.rel, vec3(1.8)), .8) * t.x * (.74 + .34 * big + .2 * vnoise(at * .8)), t.yz * .55 + q.n * .5, .75, .35); }
       else if (cv.z > 1.5) { if (close_) s = skinOf(2, at, 2.4); o = Look(vec3(.31, .298, .272) * s.rel * (.72 + .3 * big + .26 * fbm(at * .33)), s.n * .8, .86, .35); }
-      else if (!guess && 1. - smoothstep(.62, .76, cv.y + (vnoise(at * .3) - .5) * .06) > .5) { o = tarmac(at, vec2(0.), 5., 0., pp, close_); o.c *= clamp(cv.y * 2., .75, 1.3); }
+      else if (!guess && 1. - smoothstep(.62, .76, cv.y + (vnoise(at * .3) - .5) * .06) > .5) { o = tarmac(at, 0., 5., 0., pp, close_); o.c *= clamp(cv.y * 2., .75, 1.3); }
       else o = concrete(at, at, vec2(guess ? 3.2 : 4.5), guess ? .29 : .3 * clamp(cv.y * 1.25, .8, 1.3), max(fwidth(at) * .6, .0008), fine, close_);
     }
     gLean *= 1. - pv; c = mix(g.c, o.c, pv); slope = mix(g.n, o.n, pv); sRough = mix(g.r, o.r, pv); c *= 1. - .35 * fine * (1. - smoothstep(0., .5, abs(pv - .5))); water = rain(wet, mix(g.hold, o.hold, pv)); soak(water * vec2(1., .4 * smoothstep(.75, .98, pv)), mix(.8, guess ? .55 : .48, pv), c, slope, sRough); sRough = mix(.95, sRough, pv); litter = guess ? many : many * 1.2;
@@ -330,6 +375,33 @@ const SURFACE = /* glsl */ `
   #endif
   } else if (kind < 5.5) { // flat roofs
     if (close_) s = skinFree(3, vGrid, 3.); c *= mix(vec3(1.), s.rel, .6) * (.78 + .36 * fbm(at * .4)); slope = s.n * .6;
+  #ifdef DOUBLE_SIDED
+  } else if (kind == 6. && sub > 0.) {
+    vec2 m = vGrid;
+    if (sub == 1.) { // Giwa: the caps run downhill, with a short overlap between tiles.
+      float u = m.x / .27, v = m.y / .38, rib = fract(u + .5) - .5, seen = (1. - smoothstep(.035, .11, pp.x)) * (1. - smoothstep(45., 110., dist));
+      float roll = 1. - smoothstep(.04, .31, abs(rib)), joint = 1. - smoothstep(.01, .06 + pp.y, abs(fract(v + .24 * step(.3, abs(rib))) - .5));
+      c *= (.85 + .29 * big) * (1. + seen * (.78 * roll - .32 - .34 * joint + .25 * h21(floor(vec2(u + .5, v)))));
+      slope = normalize(vec2(-gUp.z, gUp.x) + 1e-5) * rib * roll * seen * 4.;
+      sRough = mix(.78, .37, uWet);
+    } else if (sub == 2.) { // Mortar plugs above a darker row of rafter ends.
+      vec2 d = abs(fract(vec2(m.x / .27, m.x / .36) + .5) - .5) * vec2(.27, .36);
+      float r = min(length(vec2(d.x, m.y - .07)), length(vec2(d.y, m.y - .202)) * 1.32);
+      c = mix(c * (m.y < .14 ? 1. : .52), vec3(.77, .72, .62), fine * (1. - smoothstep(.052, .068 + pp.x, r)));
+    } else if (sub == 3.) {
+      vec2 d = abs(fract(m / vec2(.105, .135)) - .5) * vec2(.105, .135);
+      c = mix(c, vec3(.105, .049, .022), fine * (1. - smoothstep(.005, .012 + pp.x, min(d.x, d.y))));
+    } else if (sub == 6.) {
+      vec2 d = abs(fract(m / vec2(.85, 1.6)) - .5);
+      c *= 1. - .72 * fine * (1. - smoothstep(.012, .036, min(d.x, d.y))); sRough = .14;
+    } else {
+      vec2 size_ = sub == 4. ? vec2(.32, .3) : vec2(.235, .088), g = m / size_;
+      g.x += .5 * mod(floor(g.y), 2.);
+      vec2 d = (.5 - abs(fract(g) - .5)) * size_;
+      c *= .77 + .43 * h21(floor(g)) + .18 * (vnoise(m * 55.) - .5);
+      c = mix(c, vec3(.78, .75, .68), fine * (1. - smoothstep(.003, (sub == 4. ? .022 : .009) + pp.x, min(d.x, d.y))));
+    }
+  #endif
   } else if (kind < 6.5) { // pitched roofs: clay, slate-grey tiles or shingles
     float red = step(c.g * 1.7, c.r), k = uOld * (1. + red);
     if (close_) s = skinOf(k > 1.5 ? 12 : k > .5 ? 11 : 14, vGrid, k > 1.5 ? 2.6 : 2.2);
@@ -384,14 +456,14 @@ const POOL = /* glsl */ `
 #ifdef USE_ENVMAP
   if (gPool > .01) {
     float late_ = uLxAll[${LIT.lamps}].w;
-    vec3 lamp_ = vec3(0.), r = (vec4(reflect(-geometryViewDir, geometryNormal), 0.) * viewMatrix).xyz; r.y = max(r.y, .01); vec4 far_ = lxAcross(vSpot, vec3(0., 1., 0.), r);
+    vec3 lamp_ = vec3(0.), r = (vec4(reflect(-geometryViewDir, geometryNormal), 0.) * viewMatrix).xyz; r.y = max(r.y, .01); vec4 far_ = lxAcross(litAt, vec3(0., 1., 0.), r);
     float high = r.y / (length(r.xz) + 1e-3), a = atan(r.x, r.z) * 5., roof = far_.a * .6 * (.8 + .4 * h21(vec2(floor(a), 3.))); vec2 w = abs(fract(vec2(a * 4., high * 11.)) - .5);
     vec3 house = far_.rgb * mix(vec3(1.05, .9, .78), vec3(.8, .92, 1.05), h21(vec2(floor(a), 8.))) * (1. - .45 * (1. - smoothstep(.2, .3, w.x)) * (1. - smoothstep(.26, .36, w.y)));
     // At night some windows are lit. Lamps, signs and headlights come from the map of the night's lights: how much falls on this spot, and from where. Water throws it back only towards whoever looks along that line, as a long streak.
     if (late_ > 0.) {
       vec2 row_ = vec2(a * 6. + (vnoise(vSpot.xz * 1.7) - .5) * .42, high * 8.), pane = floor(row_), in_ = row_ - pane - .5; // the water never lies quite still, so no window has a clear edge
       house += step(.52, h21(pane + 40.)) * exp(-in_.x * in_.x * 34. - in_.y * in_.y * 8.) * late_ * mix(vec3(1., .6, .27), vec3(.7, .85, 1.), step(.8, h21(pane))) * (.12 + .5 * h21(pane + 9.));
-      vec4 q = uLxAll[${LIT.near}], m = uLxAll[${LIT.beams}]; float rows = ${(POINTS * 2 + BEAMS).toFixed(1)}; vec2 u = (vSpot.xz - q.xy) * q.z, v = (vSpot.xz - m.xy) * m.z, along_ = r.xz / (length(r.xz) + 1e-4);
+      vec4 q = uLxAll[${LIT.near}], m = uLxAll[${LIT.beams}]; float rows = ${(POINTS * 2 + BEAMS).toFixed(1)}; vec2 u = (litAt.xz - q.xy) * q.z, v = (litAt.xz - m.xy) * m.z, along_ = r.xz / (length(r.xz) + 1e-4);
       if (q.w > 0. && all(greaterThan(u, vec2(.005))) && all(lessThan(u, vec2(.995)))) {
         vec2 k = vec2(u.x * .5, u.y * ${POINTS.toFixed(1)} / rows); vec4 way = texture2D(uLxLamps, k + vec2(0., ${POINTS.toFixed(1)} / rows)); way.xyz /= max(way.w, 1e-4); float far2 = length(way.xz), side = max(dot(along_, way.xz) / max(far2, 1e-4), 0.), up_ = high - way.y / max(far2, .05);
         lamp_ += texture2D(uLxLamps, k).rgb * smoothstep(.05, .5, far2) * (pow(side, 300.) * 6. + pow(side, 60.) * .5) * (.2 + .8 * exp(-up_ * up_ * 5.));
@@ -413,7 +485,34 @@ const RAILING = /* glsl */ `
     diffuseColor = vec4(vec3(.012, .013, .014), mix(cover, .3, far_)); sRough = .5; slope = vec2(0.);
   }
 `;
-const TILT = 'if (upright < .5) normal = normalize(normal + (viewMatrix * vec4(slope.x, 0., slope.y, 0.)).xyz);';
+const TILT = /* glsl */ `
+  // Between the last individual trees, shade the crowns in the wood itself.
+  // Looking across a slope one sees the tip farther up the hill than the trunk.
+  if (uTreeRange > 0. && kind == 3. && sub == 3. && dist > 40.) {
+    float wood = smoothstep(.32, .96, dist / uTreeRange), grain_ = vnoise(at * 1.45) * .64 + vnoise(at * 3.7) * .36;
+    vec2 p = at / 7.3 + .12 * vec2(big, grain_), lean = gEye.xz * min(1.95, 1.1 / max(.1, dot(gEye, gUp)));
+    vec2 cell = floor(p + lean * .5), side = vec2(0.);
+    float top = 0.;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      vec2 q = cell + vec2(i, j), d = p - q - .5 - (vec2(h21(q), h21(q + 24.)) - .5) * .87;
+      float r = h21(q + 51.), y = clamp(-dot(d, lean) / (.04 + dot(lean, lean)), 0., 1.);
+      vec2 e = d + lean * y;
+      float tip = y / (.43 + .61 * r);
+      float edge = length(e) * (1.3 - .3 * r) + .41 * tip + .46 * (grain_ - .5);
+      float bough = (1. - smoothstep(.36, .49, edge)) * (.46 + .22 * r + .32 * tip);
+      if (bough > top) { top = bough; side = e; }
+    }
+    #ifdef SNOW
+      vec3 tone = mix(vec3(.2,.25,.29), vec3(.77,.86,.93), top);
+    #else
+      vec3 tone = mix(vec3(.014,.024,.009), vec3(.068,.099,.026), top);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.034,.052,.012) * (.34 + .72 * big + .5 * grain_), smoothstep(40., 90., dist));
+      wood = max(wood, .56 * smoothstep(45., 105., dist));
+    #endif
+    diffuseColor.rgb = mix(diffuseColor.rgb, tone * (.17 + 1.08 * grain_ + .62 * big), wood);
+    slope += (side * 2. + vec2(grain_ - .5, .5 - grain_) * 1.3) * wood;
+  }
+  if (upright < .5) normal = normalize(normal + (viewMatrix * vec4(slope.x, 0., slope.y, 0.)).xyz);`;
 
 /** Ground, streets, pavements, paint and roofs. The kind of surface is in the colour's fourth byte. */
 export function surface(step: number, side: THREE.Side = THREE.FrontSide) {
@@ -424,7 +523,7 @@ export function surface(step: number, side: THREE.Side = THREE.FrontSide) {
   // The shadows that pebbles and bricks throw take sun away, but no light from the sky.
   const sunny = (s: string) => s.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('directLight.color *= sun_;', 'directLight.color *= sun_ * sShade;')).replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${POOL}`);
   return patch(m, iron ? 'surface+iron' : 'surface', [
-    'attribute vec4 tint; attribute vec2 grid; varying vec4 vTint; varying vec2 vGrid; varying vec3 vSpot;',
-    'vTint = tint; vGrid = grid; vSpot = (modelMatrix * vec4(position, 1.)).xyz;',
-  ], ['varying vec4 vTint; varying vec2 vGrid; varying vec3 vSpot; uniform vec3 uStone;\n' + SOIL + LEAVES + GRASSY + STONES + KINDS, SURFACE + (iron ? RAILING + FENCE : ''), TILT], sunny, soils);
+    'uniform vec3 uGroundGrid; attribute vec4 tint; attribute vec2 grid; varying vec4 vTint; varying vec2 vGrid; varying vec3 vSpot;',
+    'vTint = tint; vGrid = grid; vSpot = (modelMatrix * vec4(position, 1.)).xyz; vSpot.xz = vSpot.xz * uGroundGrid.z + uGroundGrid.xy;',
+  ], ['varying vec4 vTint; varying vec2 vGrid; varying vec3 vSpot; uniform vec3 uStone; uniform float uTreeRange;\n' + SOIL + LEAVES + GRASSY + STONES + KINDS, SURFACE + (iron ? RAILING + FENCE : ''), TILT], sunny, soils);
 }

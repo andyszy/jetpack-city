@@ -73,6 +73,19 @@ export async function askEarly(net: Net, tx: number, ty: number) {
 
 // A worker needs only the start, not the menu and its validation.
 const cities = import.meta.glob<City>('../../cities/*/city.ts', { eager: true, import: 'default' });
+// The first city predates city.ts. Keep its original grid and the ones
+// contributors saw from their city starts. Elsewhere use the parent square.
+const grids = [originAt(47.60970, -122.34050), ...Object.values(cities).map(({ start }) => originAt(start.lat, start.lon))];
+export function gridFor(tx: number, ty: number) {
+  const x = (tx + .5) / TILES, y = (ty + .5) / TILES;
+  let best, near = 30000;
+  for (const o of grids) {
+    const d = Math.hypot(o.x - x, o.y - y) * o.scale;
+    if (d < near) { best = o; near = d; }
+  }
+  return best ?? originAt(latOf(((ty >> 4) + .5) * 16 / TILES), lonOf(((tx >> 4) + .5) * 16 / TILES));
+}
+
 export function nearby<T>(files: Record<string, () => Promise<T>>, at: { lat: number; lon: number }) {
   return Object.entries(files).flatMap(([path, load]) => {
     const city = cities[path.replace(/(?:places\/)?[^/]+$/, 'city.ts')];
@@ -81,7 +94,14 @@ export function nearby<T>(files: Record<string, () => Promise<T>>, at: { lat: nu
 }
 
 /** What sets the ordinary blocks of a city apart. A city without this file gets the usual mix and no empty lots. */
-export interface Habits { /** Shares of the five parked bodies. */ parked?: number[]; /** Gaps between homes are old lots, some mown and some overgrown. */ vacant?: boolean }
+export interface Habits {
+  /** Shares of the five parked bodies. */ parked?: number[];
+  /** Gaps between homes are old lots, some mown and some overgrown. */ vacant?: boolean;
+  /** Districts of detached prewar houses, each a ring of latitude, longitude pairs. */
+  historicHomes?: number[][][];
+  /** Quarters missing from the map's neighbourhood points, with their reach in metres. */
+  areas?: { name: string; lat: number; lon: number; reach: number }[];
+}
 const habits = import.meta.glob<Habits>('../../cities/*/places/habits.ts', { import: 'habits' });
 export function habitsNear(tx: number, ty: number) {
   return nearby(habits, { lat: latOf((ty + .5) / TILES), lon: lonOf((tx + .5) / TILES) })[0]?.();
@@ -93,6 +113,8 @@ type Local = Entry & { source: string; sure: number; address?: string };
 const books = import.meta.glob<Local[]>('../../cities/*/book.json', { import: 'default' });
 function localBook(tx: number, ty: number) {
   const lat = latOf((ty + .5) / TILES), lon = lonOf((tx + .5) / TILES), here = nearby(books, { lat, lon });
+  // Insadong has models but no city folder of its own. Its corrections lie beside them.
+  if (Math.hypot(lat - 37.5725, lon - 126.988) < .06) here.push(() => import('../landmarks/seoul/book.json').then(m => m.default as unknown as Local[]));
   if (!here.length) return;
   const pad = 40 / tileSize(originAt(lat, lon));
   return Promise.all(here.map((load) => load())).then((lists) => lists.flat().filter(({ at: [a, b] }) =>
@@ -140,7 +162,7 @@ export class Survey {
     // Start both books together. A missing page must not turn into a cached empty one.
     const packed = this.file(name, tx, ty).then(async (file): Promise<Sheet | Entry[] | null> => {
       // Leave the cache to streets, trees and fronts in cities without roof surveys.
-      if (kind === 'heights' && !file) { this.kept.delete(name); return null; }
+      if ((kind === 'heights' || kind === 'streets') && !file) { this.kept.delete(name); return null; }
       if (!file) return null;
       return again(async () => {
         try {

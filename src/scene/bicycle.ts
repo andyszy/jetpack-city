@@ -22,7 +22,7 @@ const { rear: ZR, front: ZF, wheel: R, crank: [CY, CZ] } = BIKE, S = BIKE.steer,
 const axisAt = (y: number, ahead = 0): V => { const t = (y - S.y) / U.y; return [0, y + ahead * 0.32557, S.z + U.z * t - ahead * 0.94552]; };
 const SILVER = 0xb9bdc0, STEEL = 0x8d9296, BLACK = 0x121315, GREEN = 0x1b5540, CREAM = 0xd9ccaa, TAN = 0x6f4426;
 
-class Bench {
+export class Bench {
   private parts: THREE.BufferGeometry[] = [];
   add(g: THREE.BufferGeometry, part: number, colour: number, run?: Float32Array) {
     const o = g.index ? g : g, n = o.attributes.position.count, c = new THREE.Color(colour), col = new Float32Array(n * 3);
@@ -36,10 +36,10 @@ class Bench {
   done() { return mergeGeometries(this.parts)!; }
 }
 const v3 = (p: V) => new THREE.Vector3(...p);
-const tube = (p: V[], r: number, n = 24, sides = 10) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p.map(v3)), n, r, sides);
-const both = (f: (s: 1 | -1) => void) => { f(1); f(-1); };
+export const tube = (p: V[], r: number, n = 24, sides = 10) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p.map(v3)), n, r, sides);
+export const both = (f: (s: 1 | -1) => void) => { f(1); f(-1); };
 /** Turns a line of points (how far out, how far along) around the x axis: hubs, rims, tyres. */
-const spin = (p: [number, number][], n: number) => new THREE.LatheGeometry(p.map(([r, x]) => new THREE.Vector2(r, x)), n).rotateZ(-Math.PI / 2);
+export const spin = (p: [number, number][], n: number) => new THREE.LatheGeometry(p.map(([r, x]) => new THREE.Vector2(r, x)), n).rotateZ(-Math.PI / 2);
 /** A strip that goes around the wheel, for mudguards. Angles start at the front and go up and over to the back. */
 function guard(r: number, wide: number, a0: number, a1: number, z: number, lift = 0, under = false): THREE.BufferGeometry {
   const p: number[] = [], idx: number[] = [], n = 52, prof: [number, number][] = lift ? [[-1, 0.0063], [1, 0.0063]] : [[-1, -0.016], [-0.9, -0.004], [-0.5, 0.004], [0, 0.0065], [0.5, 0.004], [0.9, -0.004], [1, -0.016]], m = prof.length;
@@ -193,7 +193,7 @@ export interface Bike {
 }
 
 /** What the bicycle is made of. Lacquer, steel and rubber as on the handlebars that you see from the saddle. */
-function skin(own: Record<string, THREE.IUniform>): THREE.MeshStandardMaterial {
+export function skin(own: Record<string, THREE.IUniform>): THREE.MeshStandardMaterial {
   return patch(new THREE.MeshStandardMaterial({ vertexColors: true, envMapIntensity: 1.1, alphaToCoverage: true }), 'bicycle', ['attribute float part, run; varying float vPart, vRun; varying vec3 vAt, vOut;', 'vPart = part; vRun = run; vAt = position; vOut = normal;'], ['varying float vPart, vRun; varying vec3 vAt, vOut; uniform float uChain, uBlur, uBrake, uShow;', /* glsl */ `
     float sRough = .5, sMetal = 0., part = floor(vPart + .5), away = length(vViewPosition), lack = 0.; vec3 sGlow = vec3(0.), c = vColor.rgb, w = abs(vOut); vec2 flat_ = w.y > max(w.x, w.z) ? vAt.xz : w.x > w.z ? vAt.zy : vAt.xy, lump = vec2(0.);
     if (part == 6.) { vec2 p = flat_ * 900.; float a = vnoise(p), b = vnoise(p * .31); lump = vec2(vnoise(p + vec2(.4, 0.)) - a, vnoise(p + vec2(0., .4)) - a) * .8 * (1. - smoothstep(1., 3., away)); c *= .72 + .4 * a * b + .28 * vnoise(p * .03); sRough = .46 + .25 * b; }

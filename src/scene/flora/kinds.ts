@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mix, smooth } from '../../shared/geo';
 import { datePalm, lowland, type Region } from '../../shared/region';
+import { grove } from '../../shared/species';
 import { PALMS, TREE } from '../../shared/types';
 import { type LookName, LOOKS, NAMES } from './grow';
 
@@ -39,8 +40,6 @@ const EVER = new Set(['shrub', 'holly', 'madrona']);
 const BLOOM = new Set(['shower tree', 'poinciana', 'pink tecoma', 'white tecoma']);
 
 const one = new THREE.Color();
-/** Trees along one street were planted together: they are of one kind, and turn together. */
-const grove = (x: number, z: number, k: number) => { const s = Math.sin(Math.floor(x / 95) * 127.1 + Math.floor(z / 95) * 311.7 + k * 74.7) * 43758.5453; return s - Math.floor(s); };
 const pick = <T>(l: T[], q: number) => l[Math.floor(q * l.length) % l.length];
 
 /** Two in three follow the grove: rain trees on open lawns, mangoes nearer houses, ficus in tight spots. Blend the edges. */

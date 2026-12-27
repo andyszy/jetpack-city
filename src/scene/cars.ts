@@ -2,11 +2,11 @@ import { KINDS, COLOURS, paintIndex } from '../shared/cars';
 export { KINDS, kindOf } from '../shared/cars';
 import { frost, skiRack } from './snow';
 import * as THREE from 'three';
-import { hash } from '../shared/geo';
+import { hash, smooth } from '../shared/geo';
 import { plan } from '../machine';
 import type { Taxi } from '../shared/street';
 import { back, DRIFT, DRIFTED, moving } from './film/marks';
-import { carried, type Eye, Many, Under } from './many';
+import { carried, type Eye, Many, send, Under } from './many';
 import { patch, world as shared } from './materials';
 import { NEARER } from './shade';
 import { once, type Piece, sheet, small, unpack } from './pack';
@@ -63,8 +63,138 @@ float ball_(vec3 o, vec3 d, vec3 r) {
   float b = dot(p, q), a = dot(q, q), h = b * b - a * (dot(p, p) - 1.);
   return b < 0. && h > 0. ? (-b - sqrt(max(h, 0.))) / a : 30.;
 }
+// Light through the windscreen and side windows, with a little bounce up off the dash.
+float shade_(vec3 n) {
+  vec3 light = mix(vec3(vGo.x, uSun.y, vGo.w), vec3(.4, -.45, -.8), uNight);
+  return .45 + .28 * n.y - .18 * n.z + .86 * max(dot(n, light), .0);
+}
+float soft_(vec2 p, vec2 r) {
+  vec2 q = p / r;
+  return 1. - smoothstep(.06, 1.4, dot(q, q));
+}
+// Work in the turning head's frame, in metres from the middle of the skull.
+vec3 face_(vec3 p, vec3 n, vec3 flesh, float cut, float beard) {
+  float x = abs(p.x), y = p.y, front = smoothstep(.006, .065, -p.z);
+  vec3 skin = flesh, hair = mix(vec3(.012, .009, .008), vec3(.123, .076, .043), cut * cut * cut);
+  float line = .031 - .57 * p.z - .038 * smoothstep(.05, .075, x) + p.x * (.32 - cut * .5);
+  float fringe = smoothstep(line - .012, line, y + .014 * cut);
+  fringe = max(fringe, smoothstep(-.025, -.008, p.z) * smoothstep(-.072, -.049, y + .05 * step(.74, cut)));
+  float jaw = smoothstep(.055, .084, -y + .55 * x) * (1. - soft_(vec2(x, y + .063), vec2(.032, .018)));
+  float moustache = soft_(vec2(x, y + .047 + .14 * x), vec2(.034, .008));
+  skin = mix(skin, hair, max(fringe, smoothstep(.41, .96, beard) * max(jaw, .66 * moustache)));
+  if (front > .0) {
+    vec2 eye = vec2(x - .032, y + .003);
+    float socket = soft_(eye, vec2(.026, .021)), lid = soft_(eye, vec2(.016, .0045));
+    float brow = soft_(eye - vec2(.0, .016 - 12. * eye.x * eye.x), vec2(.022, .006));
+    float lip = soft_(vec2(x, y + .061 - .12 * x), vec2(.026, .006));
+    float bridge = soft_(vec2(x, y + .015), vec2(.011, .03));
+    skin *= 1. + front * (.32 * bridge - .41 * socket - .51 * brow - .64 * lip);
+    skin = mix(skin, skin * (.12 + .51 * smoothstep(.003, .012, abs(eye.x))), front * lid);
+    skin *= 1. - .42 * soft_(vec2(x, y + .036), vec2(.016, .007));
+  }
+  float ear = soft_(vec2(p.z, y + .014), vec2(.018, .031));
+  skin = mix(skin, flesh * (.65 + .44 * smoothstep(.0, .75, ear)), ear);
+  return skin * shade_(n);
+}
+void driver_(vec3 a, vec3 d, float detail, inout float nearest, inout vec3 colour) {
+  // One stable set of colours per car, independent of the lane or batch.
+  vec4 style = fract(vWhich * vec4(.000173, .000331, .000479, .000719));
+  vec3 skin = mix(vec3(.087, .034, .019), vec3(.49, .263, .166), style.x);
+  vec3 shirt = style.w < .3 ? vec3(.093, .037, .03) : style.w < .6 ? vec3(.035, .043, .041) : vec3(.044, .075, .12);
+  vec3 h = a - vec3(.0, .225, -.214), ray = d;
+  mat2 rot = mat2(1.);
+  if (detail > .0) {
+    float turn = vFeel.z * .58 * detail;
+    rot = mat2(cos(turn), -sin(turn), sin(turn), cos(turn));
+    h.xz = rot * h.xz; ray.xz = rot * ray.xz;
+  }
+  vec3 skull = vec3(.085, .119, .105);
+  // The jaw sits farther forward than the crown.
+  vec3 q = vec3(h.xy, h.z - .24 * h.y), l = vec3(ray.xy, ray.z - .24 * ray.y);
+  float t = ball_(q, l, skull);
+  if (detail > .0) {
+    vec3 nose = vec3(.0, -.017, -.103), r = vec3(.015, .024, .019);
+    float tip = ball_(h - nose, ray, r);
+    if (tip < min(t, nearest)) {
+      vec3 n = normalize((h + ray * tip - nose) / (r * r)); n.xz = n.xz * rot;
+      nearest = tip; colour = skin * shade_(n) * (.86 + .32 * n.y);
+    }
+  }
+  if (t < nearest) {
+    vec3 p = h + ray * t;
+    nearest = t; colour = p.y + .55 * p.z > .01 ? vec3(.027, .019, .014) : skin;
+    if (detail > .0) {
+      vec3 n = (q + l * t) / (skull * skull); n.y -= .24 * n.z; n.xz = n.xz * rot;
+      colour = mix(colour, face_(p, normalize(n), skin, style.y, style.z), detail);
+    }
+  }
+  vec3 body = a - vec3(.0, -.153, -.17);
+  t = ball_(body, d, vec3(.239, .29, .14));
+  if (t < nearest) {
+    nearest = t; colour = shirt;
+    if (detail > .0) {
+      vec3 p = body + d * t;
+      // The belt comes over the shoulder nearest the door.
+      float strap = abs(vGo.z * p.x - .76 * p.y + .085);
+      colour = mix(vec3(.013, .015, .019), shirt, smoothstep(.024, .03, strap));
+      colour *= shade_(normalize(p * vec3(.34, .23, 1.))) * (.36 + .64 * smoothstep(.055, .14, length(p.xz)));
+    }
+  }
+  if (detail > .0) {
+    t = ball_(a - vec3(.0, .116, -.19), d, vec3(.06, .086, .06));
+    if (t < nearest) { nearest = t; colour = skin * .39; }
+  }
+  // Bent sleeves rise from the elbows to the wheel. The thumb wraps inside the rim.
+  vec3 sleeve = vec3(d.x, d.y + .355 * d.z, d.z);
+  for (int j = -1; j <= 1; j += 2) {
+    float side = float(j);
+    if (detail > .0) {
+      vec3 shoulder = a - vec3(.18 * side, -.05, -.211);
+      t = ball_(shoulder, d, vec3(.071, .149, .09));
+      if (t < nearest) {
+        vec3 p = shoulder + t * d;
+        nearest = t; colour = shirt * shade_(normalize(p * vec3(1., .23, .62))) * (.6 + .4 * smoothstep(-.05, .08, p.y));
+      }
+    }
+    vec3 arm = a - vec3(.186 * side, -.008, -.385);
+    arm.y += .355 * arm.z;
+    t = ball_(arm, sleeve, vec3(.06, .058, .211));
+    if (t < nearest) {
+      nearest = t; colour = shirt;
+      if (detail > .0) {
+        vec3 p = arm + sleeve * t;
+        colour *= shade_(normalize(vec3(p.xy, .08 * p.z))) * (.55 + .45 * smoothstep(-.174, -.155, p.z));
+      }
+    }
+    vec3 hand = a - vec3(.166 * side, .063, -.602);
+    t = ball_(hand, d, vec3(.034, .047, .06));
+    if (t < nearest) {
+      nearest = t; colour = skin;
+      if (detail > .0) {
+        vec3 p = hand + d * t;
+        colour *= shade_(normalize(p * vec3(1., .6, .41)));
+        colour *= 1. - .24 * smoothstep(.0, .032, -p.z) * smoothstep(.2, .9, cos(355. * (p.y - side * p.x * .33)));
+      }
+    }
+    if (detail > .0) {
+      vec3 thumb = hand - vec3(-.03 * side, -.008, .018);
+      t = ball_(thumb, d, vec3(.022, .014, .028));
+      if (t < nearest) { nearest = t; colour = skin * shade_(normalize((thumb + d * t) * vec3(.45, 1., .25))); }
+    }
+  }
+  float den = d.z - d.y * .38;
+  if (abs(den) > .001) {
+    float wheel = (-.635 - a.z + a.y * .38) / den;
+    vec2 p = a.xy + wheel * d.xy;
+    float rim = abs(length(p) - .175);
+    if (wheel > 0. && wheel < nearest && (rim < .017 || (abs(p.x) < .174 && abs(p.y) < .022) || length(p) < .077)) {
+      float pad = 1. - smoothstep(.052, .076, length(p));
+      nearest = wheel; colour = vec3(.009 + .024 * (1. - smoothstep(.0, .017, rim)) + .013 * pad + .06 * max(.0, p.y));
+    }
+  }
+}
 /** The nearest upholstery stops the ray. Only the far windows let the street through. */
-vec3 cabin_(vec3 o, vec3 d, out float through) {
+vec3 cabin_(vec3 o, vec3 d, float detail, out float through) {
   vec3 dir = vec3(d.xy, d.z - .2 * d.y), inv = (step(0., dir) * 2. - 1.) / max(abs(dir), vec3(.00001));
   float nearest = 30., cloth = .0, span = uCab.w - uCab.z, front = uCab.z + min(1.34, span * .53);
   // The back bench sits lower. A short cab has just one row.
@@ -76,16 +206,26 @@ vec3 cabin_(vec3 o, vec3 d, out float through) {
     if (box_(q, inv, vec3(.236, .305, .068)) >= nearest) continue;
     float t = box_(q + vec3(.0, .08, .0), inv, vec3(.236, .224, .068));
     if (t < nearest) {
-      vec3 p = abs(q + dir * t);
-      // Seen broadside, the bevel ends before the posts. Keep the full height there.
-      if (p.x + p.y < .343 + .045 * abs(dir.x)) { nearest = t; cloth = .025 + .022 * smoothstep(.10, .15, p.y) + .01 * step(.16, p.x); }
+      vec3 p = q + dir * t;
+      // Round the shoulder only. The foot of the seat continues below the sill.
+      float side = abs(p.x);
+      if (side + p.y < .343 + .045 * abs(dir.x)) {
+        nearest = t; cloth = .023 + .024 * smoothstep(.075, .155, p.y);
+        if (detail > .0) {
+          float bolster = smoothstep(.14, .17, side) - smoothstep(.18, .236, side);
+          float seam = 1. - smoothstep(.0, .008, abs(side - .144));
+          cloth *= 1. + detail * (.58 * bolster - .45 * seam - .52 * smoothstep(.19, .236, side) - .58 * smoothstep(.01, .25, -p.y));
+        }
+      }
     }
     // A shallow pad on two steel rods, with 45 mm of air below it.
     vec3 h = q - vec3(.0, .244, .0);
     t = box_(h, inv, vec3(.139, .055, .052));
     if (t < nearest) {
-      vec3 p = abs(h + dir * t);
-      if (p.x + p.y < .18 + .018 * abs(dir.x) && p.z + p.y < .095 + .018 * abs(dir.z)) { nearest = t; cloth = .038 + .024 * smoothstep(.01, .055, p.y); }
+      vec3 p = h + dir * t;
+      if (abs(p.x) + abs(p.y) < .18 + .018 * abs(dir.x) && abs(p.z) + abs(p.y) < .095 + .018 * abs(dir.z)) {
+        nearest = t; cloth = (.018 + .045 * smoothstep(-.05, .058, p.y)) * (1. - .48 * smoothstep(.10, .14, abs(p.x)));
+      }
     }
     for (int j = -1; j <= 1; j += 2) {
       t = box_(q - vec3(float(j) * .073, .166, .0), inv, vec3(.007, .024, .007));
@@ -93,29 +233,25 @@ vec3 cabin_(vec3 o, vec3 d, out float through) {
     }
   }
   through = 0.;
-  if (abs(vGo.z) > .5) {
-    vec3 a = o - vec3(vGo.z * .5 * uCabX, uCab.x, front);
-    // The driver leans forward, hands at either side of the tilted wheel.
-    float face = min(ball_(a - vec3(.0, .232, -.21), d, vec3(.094, .124, .11)), ball_(a - vec3(.0, .21, -.301), d, vec3(.06, .042, .037)));
-    float shirt = ball_(a - vec3(.0, .0, -.165), d, vec3(.228, .175, .135));
-    for (int j = -1; j <= 1; j += 2) {
-      vec3 arm = a - vec3(.163 * float(j), .048, -.407);
-      shirt = min(shirt, ball_(arm, d, vec3(.054, .051, .206)));
-      face = min(face, ball_(arm + vec3(.0, .0, .20), d, vec3(.04, .042, .05)));
-    }
-    float den = d.z - d.y * .38;
-    if (abs(den) > .001) {
-      float wheel = (-.635 - a.z + a.y * .38) / den;
-      vec2 p = a.xy + wheel * d.xy;
-      if (wheel > 0. && wheel < min(nearest, min(face, shirt)) && (abs(length(p) - .175) < .017 || (abs(p.x) < .174 && abs(p.y) < .022))) return vec3(.019);
-    }
-    if (shirt < min(face, nearest)) return vec3(.04, .052, .069);
-    if (face < nearest) {
-      vec3 p = a + face * d;
-      return p.y + .42 * (p.z + .21) > .27 ? vec3(.024, .019, .017) : vec3(.15, .085, .054);
+  vec3 colour = vec3(.72, .83, .98) * cloth * max(.42, 1. - .24 * nearest);
+  if (detail > .0) {
+    // Top and rolled lip of the dash, just beyond the wheel.
+    vec3 dash = o - vec3(.0, uCab.x - .13, front - 1.07);
+    float t = box_(dash, vec3(inv.xy, (d.z < .0 ? -1. : 1.) / max(abs(d.z), .00001)), vec3(uCabX, .15, .34));
+    if (t < nearest) {
+      vec3 p = dash + d * t;
+      float lip = 1. - smoothstep(.0, .026, abs(p.z - .317));
+      float vent = smoothstep(.024, .029, abs(p.z + .06)) + smoothstep(.58, .64, abs(p.x));
+      float light = smoothstep(.124, .151, p.y) * smoothstep(-.42, .3, p.z) + .45 * lip;
+      nearest = t; colour = vec3(.024, .029, .036) * (.34 + light) * (.51 + .49 * min(1., vent));
     }
   }
-  if (nearest < 30.) return vec3(cloth * max(.5, 1. - .14 * nearest));
+  if (abs(vGo.z) > .5) {
+    vec3 a = o - vec3(vGo.z * .5 * uCabX, uCab.x, front);
+    if (box_(vec3(a.xy, a.z - .2 * a.y + .35), inv, vec3(.25, .35, .4)) < nearest)
+      driver_(a, d, detail, nearest, colour);
+  }
+  if (nearest < 30.) return colour;
   float t = (sign(d.x) * uCabX - o.x) * inv.x;
   vec3 e = o + t * d;
   float y = e.y - uCab.x, deep = e.z - uCab.z;
@@ -126,7 +262,13 @@ vec3 cabin_(vec3 o, vec3 d, out float through) {
     vec3 end = o + d * ((farZ - o.z) / d.z);
     if ((farZ - o.z) * d.z > .4 && abs(end.x) < .75 * uCabX && end.y > uCab.x + .06 && end.y < uCab.y - .08) through = .21 * smoothstep(.45, .9, abs(d.z));
   }
-  return vec3(.019, .022, .026) * (.55 + .65 * smoothstep(-.12, .1, y));
+  float trim = .44 + .52 * smoothstep(-.12, .045, y);
+  if (detail > .0 && t > .0 && deep > .0 && deep < span) {
+    float rail = 1. - smoothstep(.0, .03, abs(y + .023));
+    float latch = soft_(vec2(abs(e.z - front) - .49, y + .105), vec2(.094, .019));
+    trim += detail * (.9 * rail + 2.4 * latch);
+  }
+  return vec3(.018, .022, .029) * trim;
 }`;
 
 // One small alphabet for the whole fleet. Draw it after the cars load.
@@ -154,14 +296,31 @@ function paint(p: Sheet, size: [number, number], pic: THREE.Texture): THREE.Mesh
   const [y0, y1, z0, z1, x] = p.cabin, s = size[1], n = (v: number) => v.toFixed(4), half = n((p.long * s) / 2);
   // Centres of the releases, just ahead of each seam. Trucks and SUVs have their own.
   const pulls = p.id === 'hatchback' ? new THREE.Vector4(.125, .94, 1.03, 1) : p.id === 'saloon' ? new THREE.Vector4(-.03, .85, 1.03, .9) : new THREE.Vector4(0, -1, 0, -1);
-  const own = { uPickup: { value: p.id === 'pickup' ? 1 : 0 }, uLetters: LETTERS, uPanel: PANEL, uAlong: { value: s }, uPull: { value: pulls.multiplyScalar(s) }, uPic: { value: pic }, uCab: { value: new THREE.Vector4(y0 * s, y1 * s, z0 * s, z1 * s) }, uCabX: { value: x * size[0] }, uHalf: { value: +half }, uTrim: { value: p.high < 2.2 ? 1 : 0 }, uTwo: TWO, uTrack: { value: 0.42 * Math.min(p.wide, 2.3) * size[0] }, ...back };
+  const mirror = new THREE.Vector4();
+  if (MIRRORS[p.id]) mirror.fromArray(MIRRORS[p.id], 6).multiply(new THREE.Vector4(size[0], s, size[0], s));
+  const own = { uMirror: { value: mirror }, uPickup: { value: p.id === 'pickup' ? 1 : 0 }, uLetters: LETTERS, uPanel: PANEL, uAlong: { value: s }, uPull: { value: pulls.multiplyScalar(s) }, uPic: { value: pic }, uCab: { value: new THREE.Vector4(y0 * s, y1 * s, z0 * s, z1 * s) }, uCabX: { value: x * size[0] }, uHalf: { value: +half }, uTrim: { value: p.high < 2.2 ? 1 : 0 }, uTwo: TWO, uTrack: { value: 0.42 * Math.min(p.wide, 2.3) * size[0] }, ...back };
   return patch(moving(new THREE.MeshStandardMaterial({ envMapIntensity: 0.9 })), 'car', [
-    DRIFT + ' uniform vec2 uPanel; uniform float uAlong, uTrack; attribute float part; attribute vec2 hub; attribute vec3 go; attribute vec4 feel; varying vec4 vFeel; varying float vPart, vCab; flat varying float vWhich; varying vec3 vAt, vRay, vGo; varying vec2 vPic;', /* glsl */ `
-    vPart = part; vAt = position; vPic = uv; vCab = floor((go.z + 2.) / 4.); vGo = vec3(go.xy, go.z - 4. * vCab); vWhich = floor(feel.w * .25 + .5);
-    if (part > 1.5 && part < 3.5) { float a = -go.x / max(hub.x, .2), c = cos(a), s_ = sin(a); vec2 q = position.yz - hub; transformed.yz = hub + vec2(q.x * c - q.y * s_, q.x * s_ + q.y * c);
-      // The front wheels steer.
-      if (hub.y < 0. && abs(feel.z) > .002) { vec2 o = vec2(sign(position.x) * uTrack, hub.y), w = transformed.xz - o; float k = cos(feel.z), m_ = sin(feel.z); transformed.xz = o + vec2(w.x * k - w.y * m_, w.x * m_ + w.y * k); } }
+    DRIFT + ' uniform vec3 uSun; uniform vec2 uPanel; uniform float uAlong, uTrack; attribute float part; attribute vec2 hub; attribute vec4 go; attribute vec4 feel; varying vec4 vFeel; varying float vPart, vCab, vMirror, vAir; flat varying float vWhich; varying vec3 vAt, vRay; varying vec4 vGo; varying vec2 vPic;', /* glsl */ `
+    vMirror = part == 0. && hub.x != 0. ? normal.z : 0.;
+    vAir = go.w; vPart = part; vAt = position; vPic = uv; vCab = floor((go.z + 2.) / 4.);
+    // Keep the sun direction in car space beside the brake and driver.
+    vGo = vec4(dot(instanceMatrix[0].xyz, uSun), go.y, go.z - 4. * vCab, dot(instanceMatrix[2].xyz, uSun)); vWhich = floor(feel.w * .25 + .5);
+    if (part > 1.5 && part < 3.5) { float a = vGo.z == 0. ? go.x : -go.x / max(hub.x, .2), c = cos(a), s_ = sin(a); vec2 q = position.yz - hub; transformed.yz = hub + vec2(q.x * c - q.y * s_, q.x * s_ + q.y * c);
+      // Parked wheels use the steering channel for suspension travel, in world metres.
+      if (vGo.z == 0.) transformed -= vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y) * (sign(position.x * hub.y) * feel.z);
+      else if (hub.y < 0. && abs(feel.z) > .002) { vec2 o = vec2(sign(position.x) * uTrack, hub.y), w = transformed.xz - o; float k = cos(feel.z), m_ = sin(feel.z); transformed.xz = o + vec2(w.x * k - w.y * m_, w.x * m_ + w.y * k); } }
     else {
+      if (part == 0. && hub.x != 0.) {
+        // The glass has its own plane, even where the casing curves away.
+        vec3 n = vMirror > .35 ? vec3(-.28 * sign(hub.x), .0, 1.) : normal;
+        if (vGo.z == 0.) {
+          float s = sign(hub.x) * .94;
+          mat2 fold = mat2(.342, s, -s, .342);
+          transformed.xz = hub + fold * (position.xz - hub);
+          n.xz = fold * n.xz;
+        }
+        vNormal = normalize(normalMatrix * mat3(instanceMatrix) * n);
+      }
       if (part == 4. || part == 6.) {
         transformed.x = sign(position.x) * uPanel.x;
         transformed.yz += hub * (uPanel.y / (.07625 * uAlong) - 1.);
@@ -170,8 +329,9 @@ function paint(p: Sheet, size: [number, number], pic: THREE.Texture): THREE.Mesh
     }
     vFeel = vec4(feel.xyz, feel.w - 4. * vWhich);
     vRay = position - (inverse(modelMatrix * instanceMatrix) * vec4(cameraPosition, 1.)).xyz; ${DRIFTED}`,
-  ], [`varying vec4 vFeel; varying float vPart, vCab; flat varying float vWhich; uniform vec4 uTwo[6]; varying vec3 vAt, vRay, vGo; varying vec2 vPic; uniform sampler2D uPic, uLetters; uniform vec2 uPanel; uniform vec4 uCab, uPull; uniform float uCabX, uHalf, uTrim, uPickup;\n${PAINT}`, /* glsl */ `
+  ], [`varying vec4 vFeel; varying float vPart, vCab, vMirror, vAir; flat varying float vWhich; uniform vec4 uTwo[6]; varying vec3 vAt, vRay; varying vec4 vGo; varying vec2 vPic; uniform sampler2D uPic, uLetters; uniform vec2 uPanel; uniform vec4 uCab, uPull, uMirror; uniform float uCabX, uHalf, uTrim, uPickup;\n${PAINT}`, /* glsl */ `
     float sRough = .5, sMetal = 0., pane = 0., lack = 0., part = floor(vPart + .5), away = length(vViewPosition); vec3 sGlow = vec3(0.); vec4 t = texture2D(uPic, vPic); vec3 c = t.rgb;
+    float mirror = 0.; vec2 glass = vec2(0.);
     float near_ = 1. - smoothstep(3., 4., away), through = 0.;
     // Width of a pixel in normalized device coordinates, before any discard.
     float pixel_ = dFdx(vNow.x * gl_FragCoord.w);
@@ -236,11 +396,22 @@ function paint(p: Sheet, size: [number, number], pic: THREE.Texture): THREE.Mesh
         if (abs(vFeel.w) > .5) sGlow = mix(sGlow, vec3(3.2, .95, .04), max(red, white) * step(uCabX * .62, vAt.x * vFeel.w) * step(.45, fract(uTime * 1.4 + vWhich / 4194304.)));
         shine = max(shine, .8 * max(red, white)); sRough = mix(sRough, .14, max(red, white));
       }
+      // Only the rear face of the hinged casing. Cut a soft gasket inside the rim.
+      if (vMirror > .5 && away < 9.) {
+        glass = (vec2(abs(vAt.x), vAt.y) - uMirror.xy) / uMirror.zw;
+        float edge = length(max(abs(glass) - vec2(.66, .56), .0) * vec2(1.34, 1.));
+        edge = max(edge, glass.y + .42 * glass.x - .64);
+        float w = .018 + away * .014;
+        mirror = (1. - smoothstep(.41 - w, .41 + w, edge)) * (1. - smoothstep(6., 9., away));
+        c = vec3(.009); pane = lack = 0.; sMetal = mirror; sRough = .37 - .28 * mirror;
+      }
       if (pane > .01) {
         vec3 inside_ = vec3(.016, .018, .02);
         if (away < 26.) {
           float fade = 1. - smoothstep(18., 26., away);
-          vec3 room = cabin_(vAt, normalize(vRay), through);
+          float detail = 1. - smoothstep(6., 9., away);
+          vec3 room = cabin_(vAt, normalize(vRay), detail, through);
+          sGlow += room * vec3(.043, .059, .082) * (uNight * detail * pane);
           through *= fade;
           inside_ = mix(inside_, room * vec3(.62, .68, .66), fade);
         }
@@ -259,8 +430,25 @@ function paint(p: Sheet, size: [number, number], pic: THREE.Texture): THREE.Mesh
     else { c = registration_(vPic); sRough = .45; }
     diffuseColor.rgb = c;`,
   // Varnish and glass mirror the street, more so at a low angle.
-  /* glsl */ `if (lack + pane > .01) { vec3 vw = normalize(vViewPosition), rw = normalize((vec4(reflect(-vw, normal), 0.) * viewMatrix).xyz), at_ = cameraPosition + (vec4(-vViewPosition, 0.) * viewMatrix).xyz, nw = normalize((vec4(normal, 0.) * viewMatrix).xyz), mi = gloss_(rw, clamp(away / 90., 0., .8), lxAcross(at_, nw, rw), lxLamps(at_, nw, normalize(vec3(rw.x, .15, rw.z)))); float to = 1. - max(dot(vw, normal), 0.);
-    sGlow += mix(mi, vec3(grey(mi)), .25 * pane) * mix(lack * mix(.075, .95, pow(to, 3.6)), mix(.08, .95, pow(to, 3.6)), pane); }`], (s) => s.replace('#include <opaque_fragment>', /* glsl */ `
+  /* glsl */ `if (lack + pane + mirror > .01) {
+    vec3 vw = normalize(vViewPosition), rw = normalize((vec4(reflect(-vw, normal), 0.) * viewMatrix).xyz);
+    vec3 at_ = cameraPosition + (vec4(-vViewPosition, 0.) * viewMatrix).xyz, nw = normalize((vec4(normal, 0.) * viewMatrix).xyz);
+    // The convex wing mirror takes in a wider angle, including the street below the horizon.
+    if (mirror > .0) {
+      rw.xz += vec2(rw.z, -rw.x) * (.39 * sign(vAt.x) * glass.x);
+      rw = normalize(vec3(rw.x, .16 + .45 * glass.y + .18 * rw.y, rw.z));
+    }
+    vec4 other = lxAcross(at_, nw, rw);
+    if (mirror > .0) {
+      other.a = min(.32, other.a);
+      other.rgb += (uLow + .23 * uSunColour + .045) * (.19 * (1. - smoothstep(-.1, .0, rw.y)));
+    }
+    vec3 mi = gloss_(rw, clamp(away / 90., 0., .8), other, lxLamps(at_, nw, normalize(vec3(rw.x, .15, rw.z))));
+    float to = 1. - max(dot(vw, normal), 0.);
+    sGlow += mix(mi, vec3(grey(mi)), .25 * pane) * (mix(lack * mix(.075, .95, pow(to, 3.6)), mix(.08, .95, pow(to, 3.6)), pane) + .76 * mirror);
+  }`], (s) => s.replace('#include <opaque_fragment>', /* glsl */ `
+    // The other pixels belong to the simple body above the street.
+    if (vAir > sift_()) discard;
     // Wait for snow, lamp glints and the sky. Only rays that cleared the seats and far frame can open.
     if (away >= 4.) { if (through * pane > sift_()) discard; }
     else if (through > 0.) {
@@ -280,6 +468,15 @@ function paint(p: Sheet, size: [number, number], pic: THREE.Texture): THREE.Mesh
     #include <opaque_fragment>`), own);
 }
 
+// Pivot in model metres, then the mirror on the 1280 by 1024 paint sheet.
+// The casing and its arm share this patch. Last four: centre and radii of the glass in model metres.
+const MIRRORS: Record<string, number[]> = {
+  saloon: [.85, -.84, 448, 44, 758, 322, .876, 1.021, .111, .054],
+  hatchback: [.88, -.60, 10, 769, 185, 851, .967, 1.026, .089, .058],
+  pickup: [1.01, -1.09, 62, 211, 213, 510, 1.115, 1.38, .116, .086],
+  offroad: [1.07, -.90, 897, 156, 1019, 251, 1.147, 1.565, .101, .049],
+};
+
 interface Car { shapes: [THREE.BufferGeometry, THREE.BufferGeometry, THREE.BufferGeometry]; look: THREE.Material; /** The middle of its roof. */ roof: [y: number, z: number] }
 /** Fetched once, then kept for every city. */
 export const cars = once(async (): Promise<Car[]> => {
@@ -295,6 +492,16 @@ export const cars = once(async (): Promise<Car[]> => {
       g.setAttribute('uv', new THREE.BufferAttribute(view(Uint16Array, l.uv), 2, true));
       g.setAttribute('part', new THREE.BufferAttribute(Float32Array.from(view(Uint8Array, l.part)), 1));
       g.setAttribute('hub', new THREE.BufferAttribute(Float32Array.from(view(Int16Array, l.hub), (v) => (v / 4000) * along), 2));
+      // Body vertices have no wheel hub. Give each mirror its hinge so
+      // parked cars fold it as one piece. The far mesh has no mirrors.
+      if (MIRRORS[body] && l !== p.lods[2]) {
+        const [x, z, u0, v0, u1, v1] = MIRRORS[body], { position, part, uv, hub } = g.attributes;
+        for (let i = 0; i < position.count; i++) {
+          if (part.getX(i) || position.getY(i) < .85 * along) continue;
+          const u = uv.getX(i) * 1280, v = uv.getY(i) * 1024;
+          if (u > u0 && u < u1 && v > v0 && v < v1) hub.setXY(i, Math.sign(position.getX(i)) * x * across, z * along);
+        }
+      }
       return g.setIndex(new THREE.BufferAttribute(view(Uint16Array, l.index), 1));
     }) as Car['shapes'];
     return { shapes, look: paint(p, [across, along], pic), roof: [p.cabin[1] * along, ((p.cabin[2] + p.cabin[3]) / 2 - 0.15) * along] };
@@ -313,27 +520,77 @@ function cabSign(): [THREE.BufferGeometry, THREE.Material] {
 }
 
 /** A vehicle that stands or drives. rolled: how many metres it has driven. brake: 1 while it slows down. driver: which side someone sits on, -1 left, 1 right, 0 nobody. taxi: which one of the city's, from 1 on. dip, lean: how the body sits on its springs. blink: to the left -1, to the right 1. */
-export interface Vehicle { kind: number; seed: number; colour: THREE.Color; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; rolled: number; brake: number; driver: number; taxi: number; dip: number; lean: number; steer: number; blink: number; /** Who it is, for the way it has come. */ who?: object }
+export interface Vehicle { kind: number; seed: number; colour: THREE.Color; x: number; y: number; z: number; yaw: number; pitch: number; roll: number; rolled: number; brake: number; driver: number; taxi: number; dip: number; lean: number; steer: number; travel?: number; blink: number; /** Who it is, for the way it has come. */ who?: object }
 export const standing = (kind: number, colour: THREE.Color, x: number, y: number, z: number, yaw: number, pitch: number, roll: number, seed = hash(x * 10, z * 10, kind)): Vehicle => ({ kind, seed, colour, x, y, z, yaw, pitch, roll, rolled: 0, brake: 0, driver: 0, taxi: 0, dip: 0, lean: 0, steer: 0, blink: 0 });
 
 /** One kind of vehicle at one distance. */
 export class Row extends Many {
-  readonly feel: THREE.InstancedBufferAttribute;
-  constructor(g: THREE.BufferGeometry, m: THREE.Material, max: number) { super(g, m, max, false, true, 'go', true); this.mesh.receiveShadow = true; this.feel = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); this.feel.setUsage(THREE.DynamicDrawUsage); g.setAttribute('feel', this.feel); }
-  put(v: Vehicle) {
-    const i = this.add(v.x, v.y, v.z, v.yaw, v.pitch, 1, v.roll); this.tint(i, v.colour); this.own!.setXYZ(i, v.rolled, v.brake, v.driver + 4 * v.taxi);
-    // Two low bits for the turn signal, leaving 22 for the serial in an exact float.
-    this.feel.setXYZW(i, v.dip, v.lean, v.steer, 4 * Math.floor(v.seed * 4194304) + v.blink); this.follow(i, v.who ?? null, v.yaw); return i;
+  readonly feel: THREE.InstancedBufferAttribute; private go: THREE.InstancedBufferAttribute;
+  constructor(g: THREE.BufferGeometry, m: THREE.Material, max: number, private rest = 0) {
+    super(g, m, max, false, true, undefined, true);
+    const four = () => new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4).setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('go', this.go = four()); g.setAttribute('feel', this.feel = four());
   }
-  done() { super.done(); this.feel.needsUpdate = true; }
+  put(v: Vehicle, air = 0) {
+    const i = this.add(v.x, v.y, v.z, v.yaw, v.pitch, 1, v.roll); this.tint(i, v.colour); this.go.setXYZW(i, v.driver ? v.rolled : this.rest, v.brake, v.driver + 4 * v.taxi, air);
+    // Two low bits for the turn signal, leaving 22 for the serial in an exact float.
+    this.feel.setXYZW(i, v.dip, v.lean, v.travel ?? v.steer, 4 * Math.floor(v.seed * 4194304) + v.blink); this.follow(i, v.who ?? null, v.yaw); return i;
+  }
+  done() { super.done(); if (this.n) { send(this.go, this.n); send(this.feel, this.n); } }
 }
+
+/** One draw for the whole view from above. Two open boxes, with sloping glass
+ * between the sill and the roof. The instance axes give the actual dimensions. */
+function overhead() {
+  const pos: number[] = [], indices: number[] = [];
+  const box = (bottom: number, top: number, w: number, l: number, inset: number) => {
+    const ring = (x: number, y: number, z: number) => [[-x, y, -z], [-x, y, z], [x, y, z], [x, y, -z]];
+    const a = ring(w, bottom, l), b = ring(w - inset * .5, top, l - inset);
+    const face = (...points: number[][]) => {
+      const i = pos.length / 3;
+      pos.push(...points.flat()); indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    };
+    face(...b);
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; face(a[i], a[j], b[j], b[i]); }
+  };
+  box(.02, .64, .52, .515, .055); box(.64, 1, .45, .34, .12);
+  const g = new THREE.BufferGeometry().setIndex(indices);
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
+  const height = { value: 1 }, m = moving(new THREE.MeshLambertMaterial({ alphaToCoverage: true }));
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, back, { uHeight: height, uSnow: shared.snow });
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+      ${DRIFT} attribute vec3 cab; uniform float uHeight, uSnow;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+      bool glass = normal.y < .99 && normal.y > .1;
+      if (glass || position.y > .64) transformed.z += cab.y;
+      vec3 coat = glass ? vec3(.045, .059, .08) : vColor.rgb * smoothstep(.0, .55, position.y);
+      float cap = normal.y > .99 ? .82 : glass && cab.z == 0. ? .35 : 0.;
+      vColor.rgb = uSnow > 0. ? mix(coat, vec3(.71, .8, .94), cap) : coat;
+      // Length and width in the finished picture, including the angle of view.
+      mat4 car = modelViewMatrix * instanceMatrix;
+      float depth = max(1., -car[3].z);
+      vec2 offset = car[3].xy / depth;
+      float span = max(length(car[0].xy + offset * car[0].z), length(car[2].xy + offset * car[2].z));
+      float pixels = .5 * uHeight * projectionMatrix[1][1] * span / depth;
+      vColor.a = cab.x * smoothstep(1., 2., pixels);
+      ${DRIFTED}`);
+  };
+  const air = new Many(g, m, 3072, false, true, 'cab', true);
+  air.mesh.onBeforeRender = r => { height.value = r.domElement.height; };
+  return air;
+}
+
+const PARKING = 400;
+
 /** All vehicles, those that stand and those that drive. Each frame only those in view are drawn, with as many triangles as one can see from there. */
 export class Fleet {
   /** Filled anew every few metres, and every frame. */ readonly parked: Vehicle[] = []; readonly moving: Vehicle[] = [];
-  private rack?: Many;
+  private rack?: Many; private air?: Many;
   private rows: Row[][] = []; private dark: Many[] = []; private under = new Under(140); private cabs: Many; private roofs: [number, number][] = []; private cancel: () => void; private closest = 24;
   get ready() { return this.rows.length > 0; }
-  constructor(private group: THREE.Group, private eye: Eye, ready?: () => void, snowy = false) {
+  private spread = 0;
+  constructor(private group: THREE.Group, private eye: Eye, private street: number, ready?: () => void, snowy = false) {
     if (snowy) { this.rack = skiRack(); group.add(this.rack.mesh); }
     this.cabs = new Many(...cabSign(), 60, false, false, undefined, true); this.group.add(this.under.mesh, this.cabs.mesh);
     this.cancel = cars((all) => {
@@ -344,8 +601,10 @@ export class Fleet {
           mat.customProgramCacheKey = c.look.customProgramCacheKey;
           frost(mat, 'car');
         }
-        return c.shapes.map((g, i) => new Row(g.clone(), mat, [20, 90, 260][i]));
+        // Put a vertex at six o'clock even on nine- and six-sided tyres.
+        return c.shapes.map((g, i) => new Row(g.clone(), mat, [20, 90, 260][i], [0, Math.PI / 18, Math.PI / 6][i]));
       });
+      this.air = overhead(); group.add(this.air.mesh);
       this.roofs = all.map((c) => c.roof);
       // Shadows come from a plain body that is not drawn itself.
       this.dark = all.map((c) => { const m = new Many(c.shapes[2].clone(), new THREE.MeshBasicMaterial(), 60, true); m.mesh.layers.set(NEARER); return m; });
@@ -353,32 +612,62 @@ export class Fleet {
       ready?.();
     });
   }
+  /** Allow for a full step between searches and the camera behind the rider. */
+  reach(over: number, step: number) {
+    this.spread = smooth(25, 95, over);
+    return this.spread ? PARKING + step + 10 : this.street;
+  }
   show() {
-    const { eye, rows } = this; if (!rows.length) return;
+    const { eye, rows, air } = this; if (!air) return;
+    air.n = 0;
     for (const m of [...rows.flat(), ...this.dark, this.under, this.cabs]) m.n = 0;
     if (this.rack) this.rack.n = 0;
     let fine = 0;
-    for (const v of [...this.moving, ...this.parked]) {
-      const away = Math.hypot(v.x - eye.at.x, v.z - eye.at.z), { long, wide } = KINDS[v.kind], seen = eye.in(v.x, v.y + 1, v.z, long * 0.6);
+    for (const list of [this.moving, this.parked]) for (const v of list) {
+      const dx = v.x - eye.at.x, dz = v.z - eye.at.z, away = Math.sqrt(dx * dx + dz * dz), { long, wide } = KINDS[v.kind];
       if (away < 48 && !this.dark[v.kind].full) this.dark[v.kind].add(v.x, v.y, v.z, v.yaw, v.pitch, 1, v.roll);
-      if (!seen) continue;
-      const lod = away < this.closest ? 0 : away < 75 ? 1 : 2, set = rows[v.kind], m = set[lod].full ? set[2] : set[lod]; if (m.full) continue;
+      if (!eye.in(v.x, v.y + 1, v.z, long * 0.6)) continue;
+      const above = eye.at.y - v.y;
+      let blend = smooth(115, 150, above), cover = blend;
+      if (this.spread && list === this.parked && away > this.street) {
+        if (away >= PARKING || air.full) continue;
+        // Beyond the street models, ease in the extra rows as we rise.
+        // At the edge of the search use the live distance, not the last scan.
+        const far = smooth(this.street, this.street + 32 * this.spread, away);
+        blend += (1 - blend) * far;
+        cover += (this.spread * smooth(PARKING, PARKING - 120, away) - cover) * far;
+      }
+      if (blend && !air.full) {
+        const [up, back] = this.roofs[v.kind], j = air.add(v.x, v.y, v.z, v.yaw, v.pitch, wide, v.roll, up / wide), a = air.mesh.instanceMatrix.array;
+        for (let o = j * 16 + 8; o < j * 16 + 11; o++) a[o] *= long / wide;
+        air.tint(j, v.colour); air.own!.setXYZ(j, cover, v.kind < 5 ? back / long : 0, v.driver);
+        if (blend === 1) { air.follow(j, v.who ?? null, v.yaw); continue; }
+      } else blend = 0;
+      const d = above > 40 ? Math.hypot(away, above - 40) : away;
+      const lod = d < this.closest ? 0 : d < 75 ? 1 : 2, set = rows[v.kind], m = set[lod].full ? set[2] : set[lod]; if (m.full) continue;
       if (!lod) fine++;
-      const i = m.put(v);
-      if (away < 90) this.under.put(wide * 1.3, long * 1.1, 0.72, v.x, v.y, v.z, v.yaw, v.pitch, v.roll);
-      const top = v.taxi ? this.cabs : this.rack && !v.who && v.kind !== 3 && away < 85 && Math.abs(Math.sin(v.x * 23 + v.z * 6)) < .34 ? this.rack : null;
+      const i = m.put(v, blend);
+      // During the handover both bodies need the same motion, measured only once.
+      if (blend) {
+        const a = m.drift!.array, j = i * 4;
+        air.drift!.setXYZW(air.n - 1, a[j], a[j + 1], a[j + 2], a[j + 3]);
+      }
+      if (away < 90) this.under.put(wide * 1.3, long * 1.1, 0.72 * (1 - blend), v.x, v.y, v.z, v.yaw, v.pitch, v.roll);
+      const top = v.taxi ? this.cabs : this.rack && !v.who && v.kind !== 3 && away < 85 && (v.seed * 421) % 1 < .22 ? this.rack : null;
       if (!top || top.full) continue;
       const a = m.mesh.instanceMatrix.array, o = i * 16, [up, back] = this.roofs[v.kind];
-      top.add(v.x + a[o + 4] * up + a[o + 8] * back, v.y + a[o + 5] * up + a[o + 9] * back, v.z + a[o + 6] * up + a[o + 10] * back, v.yaw, v.pitch, 1, v.roll);
+      top.add(v.x + a[o + 4] * up + a[o + 8] * back, v.y + a[o + 5] * up + a[o + 9] * back, v.z + a[o + 6] * up + a[o + 10] * back, v.yaw, v.pitch, 1 - blend, v.roll);
     }
     // Few are drawn finest: where many stand close together, that begins closer.
     this.closest = Math.max(8, Math.min(22, this.closest + (fine > 7 ? -0.4 : 0.2)));
     for (const m of [...rows.flat(), ...this.dark, this.under, this.cabs]) m.done();
-    this.rack?.done();
+    // Let the renderer prepare this shader before the first climb.
+    air.done(); air.mesh.visible = true; this.rack?.done();
     (this.cabs.mesh.material as THREE.MeshStandardMaterial).emissiveIntensity = 0.2 + shared.night.value * 1.6;
   }
   close() {
     this.cancel();
+    if (this.air) { const m = this.air.mesh; m.removeFromParent(); m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose(); }
     if (this.rack) {
       const m = this.rack.mesh; m.removeFromParent(); m.geometry.dispose(); (m.material as THREE.Material).dispose(); m.dispose();
       for (const rows of this.rows) (rows[0].mesh.material as THREE.Material).dispose();

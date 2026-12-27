@@ -36,7 +36,7 @@ export class Turf {
   private eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 60);
   private plan = new THREE.ShaderMaterial({
     glslVersion: THREE.GLSL3, side: THREE.DoubleSide, uniforms: { ...cover, uBase: { value: 0 }, uLand: { value: 1 } },
-    vertexShader: 'in vec4 tint; in vec2 grid; out vec4 vTint; out vec2 vGrid; out vec3 vSpot; void main(){ vTint = tint; vGrid = grid; vec4 p = modelMatrix * vec4(position, 1.); vSpot = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
+    vertexShader: 'uniform vec3 uGroundGrid; in vec4 tint; in vec2 grid; out vec4 vTint; out vec2 vGrid; out vec3 vSpot; void main(){ vTint = tint; vGrid = grid; vec4 p = modelMatrix * vec4(position, 1.); vSpot = p.xyz; vSpot.xz = p.xz * uGroundGrid.z + uGroundGrid.xy; gl_Position = projectionMatrix * viewMatrix * p; }',
     fragmentShader: /* glsl */ `precision highp sampler2DArray; in vec4 vTint; in vec2 vGrid; in vec3 vSpot; uniform float uBase, uLand; layout(location = 0) out vec4 oHow; layout(location = 1) out vec4 oWhat; ${NOISE} ${GRASSY}
       void main(){
         float byte_ = floor(vTint.a * 255. + .5), kind = floor(byte_ / 16. + .5), sub = byte_ - kind * 16., dry = 0., on = 0.; vec2 at = vSpot.xz; vec3 c = pow(vTint.rgb, vec3(2.2));
@@ -60,7 +60,7 @@ export class Turf {
         vec2 uv = vec2(at.x - uFrom.x, uFrom.y - at.y) / uFrom.z + .5; vec4 how = textureLod(uHow, uv, 0.); vec3 to = cameraPosition - vec3(at.x, how.a + uFrom.w, at.y); float d = length(to), thin_ = one > 2. ? smoothstep(9., 16., d) : one > .75 ? smoothstep(${(CLOSE - 1.5).toFixed(1)}, ${CLOSE.toFixed(1)}, d) : 1. - smoothstep(${(CLOSE - 1.5).toFixed(1)}, ${CLOSE.toFixed(1)}, d);
         float fades = 1. - smoothstep(${(REACH * 0.62).toFixed(1)}, ${REACH.toFixed(1)}, d);
         // Tall blades hide each other. So there are only as many as it takes to cover the ground at that distance. Far away they get lower, and fewer, until the ground has their place.
-        bool tall = how.g > .15; float line = max(.0085, 1.4 * d * uDot), sink = 1., much = thin_ * uMuch * (.35 + .65 * fades);
+        bool tall = how.g > .15; float line = max(.0085, 1.4 * d * uDot), sink = 1., much = thin_ * uMuch * fades;
         if (tall) { much = thin_ * uMuch * min(1., 6. / (max(d, 1.5) * line * (one > 2. ? 10. : one > .75 ? 170. : 1080.))); if (one > .75 && one < 2.) much *= 1. - smoothstep(14., 22., d); if (one > 2.) much *= 1. - .85 * smoothstep(24., ${FAR.toFixed(1)}, d); sink = clamp((much - root.w) / (much * .3 + 1e-4), 0., 1.) * (1. - .9 * smoothstep(18., ${FAR.toFixed(1)}, d)); fades = 1.; }
         if (how.r > .25 + .6 * r2 && d > .35 && much > root.w && (tall || one < 2.)) {
           // The longest blades must not all lean the same way.

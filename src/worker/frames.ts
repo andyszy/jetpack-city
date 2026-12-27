@@ -47,8 +47,8 @@ function bar(s: Surf, a: number[], b: number[], r: number, rgb: number) {
 }
 
 /** Draws the frames that stand in a tile. decks: heights of the lowest and the highest deck near a point. */
-export function buildFrames(site: { tx: number; ty: number; k: number; size: number; near: boolean; deck: Surf; below(x: number, z: number): number; decks(x: number, z: number, reach: number): [number, number] | null }): number[] {
-  const { tx, ty, k, size, near, deck: out, below, decks } = site, posts: number[] = [];
+export function buildFrames(site: { tx: number; ty: number; k: number; size: number; near: boolean; deck: Surf; below(x: number, z: number): number; wet(x: number, z: number): boolean; decks(x: number, z: number, reach: number): [number, number] | null }): number[] {
+  const { tx, ty, k, size, near, deck: out, below, wet, decks } = site, posts: number[] = [];
   for (const { at, spans, half, deep, rgb } of FRAMES) {
     const [ax, az] = local(tx, ty, k, at[0], at[1]), [bx, bz] = local(tx, ty, k, at[2], at[3]), l = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / l, dz = (bz - az) / l, fit = l / spans.reduce((a, b) => a + b, 0);
     if (Math.max(ax, bx) < -60 || Math.min(ax, bx) > size + 60 || Math.max(az, bz) < -60 || Math.min(az, bz) > size + 60) continue;
@@ -70,11 +70,11 @@ export function buildFrames(site: { tx: number; ty: number; k: number; size: num
         if (!mine) continue;
         for (const e of [-1, 1]) bar(out, side(half * e, a.low), side(half * e, a.top), 0.3, rgb);
         if (near) { bar(out, side(-half, a.low), side(half, a.low), 0.3, rgb); bar(out, side(-half, a.top), side(half, a.top), 0.42, rgb); if (a.two) bar(out, side(-half, a.mid), side(half, a.mid), 0.36, rgb); if (a.mid - a.low > 5) { bar(out, side(-half, a.low), side(half, a.mid), 0.17, rgb); bar(out, side(half, a.low), side(-half, a.mid), 0.17, rgb); } }
-        // The pier: two shafts of concrete with a wall between them.
+        // The pier: two shafts of concrete. In the water a wall joins them low down. On land streets and paths run between them.
         if (i === 0 || (i === m && n === spans.length - 1)) {
           const foot = below(cx, cz) - 3, top = a.low - 0.4, px = -dz, pz = dx;
           for (const e of [-1, 1]) for (const [o0, o1, w0, w1] of [[half - 2.6, half + 2.6, 2.4, 2]]) block(cx, cz, px * e, pz * e, o0, o1, w0, w1, foot, top);
-          block(cx, cz, px, pz, -half + 2, half - 2, 1, 1, foot, foot + (top - foot) * 0.45); block(cx, cz, px, pz, -half + 2, half - 2, 1.2, 1.2, top - 2.6, top);
+          if (wet(cx, cz)) block(cx, cz, px, pz, -half + 2, half - 2, 1, 1, foot, foot + (top - foot) * 0.45); block(cx, cz, px, pz, -half + 2, half - 2, 1.2, 1.2, top - 2.6, top);
           for (const e of [-1, 1]) posts.push(cx + px * half * e, cz + pz * half * e, 3, top - foot - 3);
         }
         const b = i < m ? joint(i + 1) : null;

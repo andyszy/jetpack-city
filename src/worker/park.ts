@@ -1,5 +1,5 @@
-import { clamp } from '../shared/geo';
-import { DRIVE, type Ground, HOUSE, LAWN, type Mask, ROAD, WATER, WOOD, YARD } from './geom';
+import { clamp, hash } from '../shared/geo';
+import { DRIVE, type Ground, HOUSE, LAWN, Mask, ROAD, WATER, WOOD, YARD } from './geom';
 import { reserved } from './grounds';
 import type { Near } from './outside';
 import { type Line, type Occupied, type Props, spot, yawOf } from './streets';
@@ -16,6 +16,37 @@ function close(x: number, z: number, p: number[], i: number, r: number) {
   const u = x - p[i], v = z - p[i + 1], dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1];
   const t = clamp((u * dx + v * dz) / (dx * dx + dz * dz || 1), 0, 1);
   return (u - dx * t) ** 2 + (v - dz * t) ** 2 < r * r;
+}
+
+/** One jittered grid shared by overlapping parks. Leave room for a whole circle, not just its centre. */
+export function lawns(parks: number[][][], skip: number[][][], lines: Pick<Line, 'rank' | 'p' | 'half'>[], mask: Mask, g: Ground, seed: number,
+  blocked: (x: number, z: number) => boolean) {
+  if (!parks.length) return;
+  const n = Math.ceil(g.size / 7), grid = new Mask(g.size, n * 3), out: number[] = [];
+  for (const rings of parks) grid.fill(rings, 1);
+  for (const rings of skip) grid.fill(rings, 1, true);
+  const paths = lines.filter(l => !l.rank);
+  let index: Pieces | undefined;
+  const grass = (x: number, z: number) => grid.at(x, z) && (mask.at(x, z) & (LAWN | ROAD | DRIVE | HOUSE | WATER | WOOD | YARD)) === LAWN && !blocked(x, z);
+  for (let row = 0; row < n; row++) next: for (let col = 0; col < n; col++) {
+    if (!grid.a[(3 * row + 1) * grid.n + 3 * col + 1]) continue;
+    const key = Math.floor(hash(seed, row * n + col, 735) * 1e7);
+    const x = (col + .5) * g.size / n + 2.6 * (hash(key, 0) - .5);
+    const z = (row + .5) * g.size / n + 2.6 * (hash(key, 1) - .5);
+    if (!grass(x, z)) continue;
+    const y = g.height(x, z);
+    for (let j = 0; j < 8; j++) {
+      const a = x + 2.25 * Math.cos(j * Math.PI / 4), b = z + 2.25 * Math.sin(j * Math.PI / 4);
+      if (!grass(a, b) || Math.abs(g.height(a, b) - y) > .81) continue next;
+    }
+    const c = (index ??= new Pieces(paths, 10, 32)).at(x, z);
+    for (let j = 0; j < c.length; j += 2) {
+      const l = paths[c[j]];
+      if (close(x, z, l.p, c[j + 1], l.half + 2.25)) continue next;
+    }
+    out.push(x, z, key);
+  }
+  return out.length ? new Float32Array(out) : undefined;
 }
 
 /** Walk the paths after the streets, trees and walls have taken their places. */

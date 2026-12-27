@@ -1,6 +1,6 @@
 # Jetpack City
 
-Ride a bike or fly a jetpack through a real city, right in your browser. Start in Seattle, or search for any other city or address and ride there. Nothing to install, no account. It works on computers and phones, and looks best on a computer.
+Ride a bike or an electric scooter, or fly a jetpack, through a real city, right in your browser. Start in Seattle, or search for any other city or address and ride there. Nothing to install, no account. It works on computers and phones, and looks best on a computer.
 
 **[Start riding in Seattle](https://jetpackcity.com)** &nbsp;·&nbsp; **[Add your own city](#add-your-own-city)**
 
@@ -45,6 +45,7 @@ New York and Detroit have early versions. Everywhere else, the game builds the s
 | `Shift` | Sprint |
 | `Space` | Hop |
 | `J` | Jetpack on, and again to come straight down onto whatever is below: a street, a field, a roof. `Space` climbs, `Q` sinks, `Shift` flies faster |
+| `K` | Swap the bike for an electric scooter, or back. It kicks off with one foot and keeps to 15 mph; `Shift` takes the limit off |
 | `L` | List of landmarks. Pick one to go there |
 | `T` | Day or night |
 | `V` | See the rider, or ride from the saddle |
@@ -81,7 +82,9 @@ npm run dev
 
 ## Privacy
 
-This site sets no cookies and does no tracking, and its author sees nothing about you. Your browser keeps a few small notes for your next visit: your choices for sound, labels and view, and which hints you no longer need. A phone also notes how the last start went, so that the game can show less if the phone ran out of memory. These notes never leave your device.
+This site sets no cookies and shows no ads. It counts visits with [GoatCounter](https://www.goatcounter.com/help/privacy), so its author sees daily totals: how many people came, from which site and country, with which browser and screen size, and which cities they opened. A place that isn't in our city menu is only counted as "Another place". Where you ride in a city and what you search for are never part of the count. GoatCounter keeps your IP address in memory for up to eight hours, so that it counts you only once, and never stores it. A copy of the game on another address counts nothing.
+
+Your browser keeps a few small notes for your next visit: your choices for sound, labels and view, and which hints you no longer need. A phone also notes how the last start went, so that the game can show less if the phone ran out of memory. These notes never leave your device.
 
 The pages are hosted by GitHub Pages, and your browser talks directly to the services listed below. All of them see your IP address. The map services also see which parts of the map you load. The search service, Photon, sees what you type or the coordinates you enter. If you search on the large map, it also sees roughly where you are in the city. When we have no list of landmarks for a city, your browser also asks Wikipedia for the sights around you, so Wikipedia sees which area you are in.
 
@@ -102,7 +105,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 - The houses and trees along Aspen Street in Steamboat Springs were measured on the public-domain USGS [3DEP](https://www.usgs.gov/3d-elevation-program) laser scan CO_CONMGaps_D24 (2024). Outlines also draw on OpenStreetMap and the city's 2003 building layer. The city's 2016 aerial was a visual reference for roofs, trees, paths, drives, fences and poles. Building years came from the Routt County and City parcel layer. House styles, fences and porch lamps draw on the city's 2025 Historic Preservation Design Guidelines.
 - The trees of Seattle: [City of Seattle open data](https://data-seattlecitygis.opendata.arcgis.com/) (street trees; tree crowns 2021, made by the University of Vermont Spatial Analysis Laboratory for the city), published for public access and use, no formal licence stated. The tree files in `public/seattle/` are made from it by `tools/seattle/`.
 - The trees of Honolulu: [city trees dataset](https://zenodo.org/records/6726506) by D. E. McCoy and others (2022), under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The tree files in `public/honolulu/` are made from it by `tools/honolulu/trees.mjs`. They hold only position, group of species and size.
-- The bus stops and street corners of Seattle: [City of Seattle open data](https://data-seattlecitygis.opendata.arcgis.com/) (street signs; traffic signals), published for public access and use, no formal licence stated. `src/assets/seattle/transit.json` is made from it by `tools/seattle/transit.mjs`.
+- The bus stops and street corners of Seattle: [City of Seattle open data](https://data-seattlecitygis.opendata.arcgis.com/) (street signs; traffic signals), published for public access and use, no formal licence stated. `transit.json` and `stops.json` in `src/assets/seattle` are made from it by `tools/seattle/transit.mjs`.
 - The retaining walls of Seattle: [City of Seattle open data](https://data-seattlecitygis.opendata.arcgis.com/) (retaining walls). `public/seattle/walls.bin` is made from it by `tools/walls.mjs`.
 - The lanes, exits and destinations of the freeways around Seattle: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). `public/seattle/lanes.bin` is made from it by `tools/seattle/freeways.mjs` and is under the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) too.
 - The fronts and signs of known buildings in Seattle and Steamboat Springs were noted down from public pages. Every entry names its source, in `tools/seattle/book/` and `cities/steamboat-springs/book.json`.

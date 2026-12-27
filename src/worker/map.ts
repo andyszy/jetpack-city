@@ -1,11 +1,12 @@
 import type { VectorTile, VectorTileFeature } from '@mapbox/vector-tile';
-import { clamp, mix, tileCorner, tileSize, toLocal } from '../shared/geo';
+import { clamp, mix, tileAt, tileCorner, tileSize, toLocal } from '../shared/geo';
+import { habitsNear } from './survey';
 import type { MapAsk, MapName, MapPlace, MapSheet } from '../shared/types';
 import type { Site } from './build';
 import type { Pistes } from './pistes';
 import { runsNear } from '../shared/ski';
 import { within } from './pull';
-import { MapTiles } from './sources';
+import { mapTags, MapTiles } from './sources';
 import { isWater } from './terrain';
 
 type Tags = VectorTileFeature['properties'];
@@ -437,7 +438,7 @@ export async function drawMapSheet(site: Site, ask: MapAsk): Promise<MapSheet> {
       const mine = (p: Point) => p.x >= x && p.y >= y && p.x < x+size && p.y < y+size;
       for (let i = 0; i < l.length; i++) {
         const f = l.feature(i);
-        use(f.properties, f.type, () => {
+        use(mapTags(f.properties), f.type, () => {
           if (partial && f.type !== 1 && layer !== 'water_name' && layer !== 'water') {
             const [left, top, right, bottom] = f.bbox();
             if (x+right*scale < -pad || y+bottom*scale < -pad || x+left*scale > width+pad || y+top*scale > height+pad) return [];
@@ -642,7 +643,7 @@ function shapesOf(tile: VectorTile, layer: string): Shape[] {
       p.x /= l.extent; p.y /= l.extent;
       box[0] = Math.min(box[0], p.x); box[1] = Math.min(box[1], p.y); box[2] = Math.max(box[2], p.x); box[3] = Math.max(box[3], p.y);
     }
-    out.push({ q: f.properties, type: f.type, lines, box });
+    out.push({ q: mapTags(f.properties), type: f.type, lines, box });
   }
   layers.set(layer, out);
   return out;
@@ -715,6 +716,11 @@ export async function placeAt(site: Site, x: number, z: number, k?: number, rest
     if (over*d/12 > 120) d += 1200;
     if (d < near) { near = d; out.area = String(q.name); }
   });
+  const local = await habitsNear(...tileAt(site.origin, x, z))?.catch(() => undefined);
+  for (const a of local?.areas ?? []) {
+    const [ax, az] = toLocal(site.origin, a.lat, a.lon), d = Math.hypot(x - ax, z - az);
+    if (d < near && d < a.reach) { near = d; out.area = a.name; }
+  }
   // Where none is close, a wider square knows the city. A large one reaches farther than the small town beside it.
   const wide = out.area ? null : await within(get(kept, 11).catch(() => null), 3000);
   near = 30000;

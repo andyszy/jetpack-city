@@ -7,9 +7,9 @@ import { bar, box, rod } from './models';
 type V = [number, number, number];
 
 /** Handlebars, hands, wheel: all that you see of yourself. Measured from the steering axis, in metres. */
-export function cockpit(): THREE.Mesh {
+export function cockpit(scooter = false): THREE.Mesh {
   // Even while riding outside, making both gloves at once would stop the ride for several frames.
-  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), gear()), work = shape();
+  const mesh = new THREE.Mesh(new THREE.BufferGeometry(), gear()), work = shape(scooter);
   mesh.visible = false; mesh.receiveShadow = true;
   const more = () => {
     const until = performance.now() + 2;
@@ -23,7 +23,7 @@ export function cockpit(): THREE.Mesh {
   return mesh;
 }
 
-function* shape(): Generator<void, THREE.BufferGeometry> {
+function* shape(scooter: boolean): Generator<void, THREE.BufferGeometry> {
   const parts: THREE.BufferGeometry[] = [];
   const add = (g: THREE.BufferGeometry, part: number, colour: number) => {
     const o = g.index ? g.toNonIndexed() : g, n = o.attributes.position.count, c = new THREE.Color(colour), col = new Float32Array(n * 3), p = new Float32Array(n).fill(part);
@@ -35,6 +35,17 @@ function* shape(): Generator<void, THREE.BufferGeometry> {
   const tube = (p: V[], r: number, n = 40, sides = 12) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p.map((q) => new THREE.Vector3(...q))), n, r, sides);
   const silver = 0xc3c7ca, black = 0x141517, green = 0x174a37, tan = 0x6b4426, coat = 0xcb8722; // the jacket of the rider in cloth.ts
 
+  if (scooter) {
+    // A thick dark bar in an arch, the green neck of the scooter, and its white body down at the deck.
+    const lime = 0x1fc23a, dark = 0x17191b, paint = 0xe9ebe8;
+    add(tube([[-0.345, 0.012, 0.14], [-0.21, 0.013, 0.086], [-0.12, 0.014, 0.018], [-0.05, 0.012, -0.004], [0.05, 0.012, -0.004], [0.12, 0.014, 0.018], [0.21, 0.013, 0.086], [0.345, 0.012, 0.14]], 0.0155, 60, 16), RUBBER, dark);
+    add(bar([0, 0.012, 0.004], [0, -0.05, 0.012], 0.034, 0.03, 22), RUBBER, dark); add(bar([0, -0.045, 0.012], [0, -0.52, -0.09], 0.0245, 0.0245, 22), PAINTED, lime); add(bar([0, -0.045, 0.012], [0, -0.085, 0.004], 0.031, 0.031, 22), PAINTED, lime);
+    add(new THREE.CapsuleGeometry(0.036, 0.15, 6, 16).rotateX(0.21).translate(0, -0.25, -0.066), PAINTED, lime); add(bar([0, -0.52, -0.09], [0, -0.59, -0.105], 0.0345, 0.0375, 22), PAINTED, lime);
+    add(bar([0, -0.58, -0.1], [0, -0.98, 0.13], 0.042, 0.042, 18), PAINTED, paint); add(box(0.172, 0.05, 0.4, 0, -0.98, 0.3), PAINTED, paint);
+    add(new THREE.SphereGeometry(0.0175, 18, 9, 0, 6.2832, 0, 1.55).translate(-0.158, 0.03, 0.05), METAL, silver); add(box(0.012, 0.018, 0.028).translate(0.196, 0.004, 0.108), PAINTED, 0x63b7e6);
+    // The wheel far below, on the small side.
+    add(new THREE.TorusGeometry(0.127, 0.024, 12, 40).rotateY(Math.PI / 2).translate(0, -0.95, -0.2), RUBBER, dark);
+  } else {
   // A swept bar, the stem that holds it, the head of the frame.
   add(tube([[-0.345, 0.012, 0.14], [-0.21, 0.013, 0.086], [-0.1, -0.002, 0.014], [-0.03, -0.008, 0], [0.03, -0.008, 0], [0.1, -0.002, 0.014], [0.21, 0.013, 0.086], [0.345, 0.012, 0.14]], 0.0118, 60, 16), METAL, silver);
   add(rod(0.021, 0.021, 0.056, 0, 0, 0, 22).rotateZ(Math.PI / 2).translate(0.028, -0.008, 0), METAL, 0x24272a);
@@ -42,12 +53,13 @@ function* shape(): Generator<void, THREE.BufferGeometry> {
   add(bar([0, -0.075, 0.04], [0, -0.215, 0.018], 0.027, 0.029, 24), PAINTED, green); add(bar([0, -0.085, 0.0385], [0, -0.093, 0.037], 0.031, 0.031, 24), METAL, silver); add(bar([0, -0.205, 0.0195], [0, -0.215, 0.018], 0.033, 0.033, 24), METAL, silver);
   add(bar([0, -0.17, 0.05], [0, -0.5, 0.42], 0.03, 0.032, 20), PAINTED, green);
   for (const s of [-1, 1]) add(tube([[0.02 * s, -0.22, 0.015], [0.052 * s, -0.27, 0.0], [0.056 * s, -0.5, -0.09], [0.054 * s, -0.86, -0.26]], 0.0125, 24, 10), PAINTED, green);
+  }
   // A little computer in a rounded shell.
   add(yield* sculpt([bit([-0.032, 0.05, -0.018], [0.032, 0.05, -0.018], 0.0125), bit([-0.032, 0.033, 0.0], [0.032, 0.033, 0.0], 0.0125), bit([-0.032, 0.016, 0.018], [0.032, 0.016, 0.018], 0.0125), bit([-0.012, 0.012, 0.0], [0.012, 0.012, 0.0], 0.014)], 0.0042, 0.012), RUBBER, black);
 
   for (const s of [-1, 1]) {
     const on = (t: number, dy = 0, dz = 0): V => [s * (0.215 + t * 0.13), 0.0128 + dy, 0.088 + t * 0.052 + dz]; // along the grip
-    for (let i = 0; i < 9; i++) add(bar(on(0.12 + i * 0.1), on(0.2 + i * 0.1), 0.0172, 0.0166, 18), LEATHER, i % 2 ? tan : 0x74492a); // wound leather tape
+    for (let i = 0; i < 9; i++) add(bar(on(0.12 + i * 0.1), on(0.2 + i * 0.1), 0.0172, 0.0166, 18), LEATHER, scooter ? (i % 2 ? 0x1d1f21 : 0x26292b) : i % 2 ? tan : 0x74492a); // wound leather tape
     add(bar(on(1.02), on(1.07), 0.019, 0.017, 18), METAL, silver); add(bar(on(0.1), on(0.14), 0.0185, 0.0185, 18), METAL, silver);
     // Brake lever, its clamp, and the cable that bends over to the frame.
     add(yield* sculpt([bit([0.198 * s, 0.012, 0.08], [0.2 * s, 0.004, 0.052], 0.0135, 0.011), bit([0.2 * s, 0.004, 0.052], [0.222 * s, 0.0, 0.044], 0.011, 0.008)], 0.004, 0.012), METAL, 0x2b2e31);
@@ -76,6 +88,7 @@ function* shape(): Generator<void, THREE.BufferGeometry> {
   }
 
   yield;
+  if (scooter) return mergeGeometries(parts)!;
   // A brass bell, a lamp, the mudguard with its stripe, the wheel.
   add(new THREE.SphereGeometry(0.025, 26, 12, 0, 6.2832, 0, 1.55).scale(1, 0.82, 1).translate(-0.132, 0.03, 0.03), METAL, 0xc58f35); add(new THREE.TorusGeometry(0.0247, 0.0016, 8, 30).rotateX(Math.PI / 2).translate(-0.132, 0.031, 0.03), METAL, 0xd8a84a); add(rod(0.0035, 0.0045, 0.008, -0.132, 0.0495, 0.03, 12), METAL, 0xd8a84a); add(rod(0.011, 0.011, 0.02, -0.132, 0.012, 0.03, 14), RUBBER, black); add(bar([-0.112, 0.024, 0.046], [-0.098, 0.027, 0.058], 0.0028, 0.0038, 8), METAL, silver);
   add(new THREE.LatheGeometry([[0, 0.045], [0.014, 0.044], [0.028, 0.03], [0.033, 0.006], [0.034, 0], [0.03, 0]].map(([r, y]) => new THREE.Vector2(r, y)), 26).rotateX(Math.PI / 2).translate(0, -0.13, -0.05), METAL, silver);

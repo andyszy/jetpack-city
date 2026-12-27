@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { clamp, smooth } from '../shared/geo';
 import { bicycle, BIKE, type Bike } from './bicycle';
+import type { Scooter } from './scooter';
+import { STROKE } from '../manner';
 import type { World } from '../world';
 import type { Skis } from '../ski';
 import { Skier } from './skier';
@@ -25,6 +27,7 @@ export interface Ride {
   /** Where the eyes go. */ lookYaw: number; lookPitch: number;
   /** Give in arms and legs: below zero squeezed together, above zero stretched. */ give: number;
   /** How far the street has gone by since the foot was set down. */ slip: number; /** The foot in the air, on its way to a new spot. */ lift: number; /** Up and down at the hips from rough ground. */ shake: number;
+  /** On the scooter, where in a push with the foot: 0 for none. */ kick?: number;
   time: number;
   /** While waiting. weight: from the saddle, -1, onto the leg on the street, 1. hand: how far the hand on that side has left the grip. wipe: where in wiping the face, 0 for not at all. */ wait?: { weight: number; hand: number; wipe: number };
 }
@@ -38,7 +41,7 @@ export interface Aloft {
 }
 /** Without a bicycle: where the hips are, how far the back bends forward and to the side, how far the shoulders are pulled up. leg: how far thigh and shin point back, the leg outwards and the toes down. */
 interface Free { counter?: number; bank?: number; curl?: (side: 1 | -1, finger: number) => number; hips: THREE.Vector3; bow: number; side: number; shrug: number; stand: number; leg: (side: 1 | -1) => { to: THREE.Vector3 } & (
-  { thigh: number; shin: number; out: number; toes: number; flat: number; knee?: never; boot?: never } |
+  { thigh: number; shin: number; out: number; toes: number; flat: number; /** What this foot stands on, if not the ground, and how far the toes point outwards. */ on?: THREE.Quaternion; turn?: number; knee?: never; boot?: never } |
   { boot: THREE.Quaternion; knee: number; toes?: never }) }
 /** A thing on a spring. */
 interface Swing { x: number; v: number }
@@ -255,7 +258,7 @@ class Figure {
       } else if (f) {
         // In the air thigh and shin hang as they are pulled; on the ground the foot stays where it stands and the knee follows.
         const hang = (a: number) => new THREE.Vector3(Math.sin(f.out * g.side) * Math.cos(a), -Math.cos(a) * Math.cos(f.out), Math.sin(a)), hip = this.rest[l.a].clone().sub(this.rest[0]).applyQuaternion(this.turn[0]).add(this.at[0]);
-        const free_ = hip.addScaledVector(hang(f.thigh), l.la).addScaledVector(hang(f.shin), l.lb), flat = ground.clone().multiply(about(X, -f.flat)).multiply(about(Y, -g.side * 0.1)).multiply(turned);
+        const free_ = hip.addScaledVector(hang(f.thigh), l.la).addScaledVector(hang(f.shin), l.lb), flat = (f.on ?? ground).clone().multiply(about(Y, -g.side * (f.turn ?? 0.1))).multiply(about(X, -f.flat)).multiply(turned);
         sit = sit.slerp(flat, free!.stand); ankle.applyQuaternion(flat).add(to).lerp(free_, 1 - free!.stand);
       } else ankle.applyQuaternion(sit).add(to);
       const pole = new THREE.Vector3(f?.knee ?? g.side * (0.1 + 0.1 * mine) + s.bend * 0.12 * (g.side * s.bend > 0 ? 1 : 0) * (1 - s.push), 0.25, -1), r = this.reach(l, ankle, pole);
@@ -265,14 +268,56 @@ class Figure {
   }
 }
 
-/** The bicycle and whoever sits on it. The group stands on the street, between the wheels. */
+/** The bicycle or the scooter, and whoever rides it. The group stands on the street, between the wheels. */
 export class Cyclist {
   readonly group = new THREE.Group();
   private sway = new THREE.Quaternion(); private ground = new THREE.Quaternion(); private steer = new THREE.Quaternion(); private roll = 0;
   constructor(readonly bike: Bike, readonly figure: Figure) { this.group.add(bike.group, figure.mesh); }
 
+  private scooter: { model: Scooter; at: typeof import('./scooter').KICK } | null = null; private kicks = false; private traded = 1;
+  /** Fetches the scooter before it is needed. */
+  async garage() {
+    if (this.scooter) return;
+    const m = await import('./scooter'), model = await m.scooter(rest);
+    if (this.scooter) return;
+    model.group.visible = false; this.group.add(model.group); this.scooter = { model, at: m.KICK };
+  }
+  /** Whichever of the two is ridden. */ get mount(): Bike | Scooter { return this.kicks && this.scooter ? this.scooter.model : this.bike; }
+  /** From the bicycle to the scooter or back. One fades away while the other appears. now: nobody is on either, or somebody appears somewhere else. */
+  trade(kicks: boolean, now = false) {
+    this.kicks = kicks; this.traded = now ? 1 : 0;
+    if (now) { if (this.on || this.skiing) this.shown = 0; } else this.figure.hold();
+    this.dress();
+  }
+
+  /** Standing on the scooter: one foot behind the other, both hands on the bar. One foot kicks off, and waits on the street. */
+  private scoot(s: Ride, roll: number, rolled: number) {
+    const { model: b, at: K } = this.scooter!, f = this.figure, side = s.side, k = s.kick ?? 0, foot = smooth(0, 1, s.foot);
+    b.group.matrixAutoUpdate = true; this.roll = roll; this.sway.identity(); about(Z, -roll, this.ground); about(K.axis, -s.bars, this.steer);
+    b.front.quaternion.copy(this.steer); b.brake.value = s.brake;
+    for (const w of b.wheels) w.rotation.x = -(rolled / w.userData.r) % (Math.PI * 2);
+    // The foot runs back with the street, the heel comes up, and it swings forward again close to the ground.
+    const { from, to, down } = STROKE, push = k && k < down ? k / down : 0, swing = k >= down ? (k - down) / (1 - down) : 0;
+    const far = !k ? s.slip - 0.09 : push ? mix(from, to, push) : mix(to, from, smooth(0, 1, swing)), heel = push ? smooth(0.45, 1, push) * 0.55 : swing ? (1 - smooth(0, 0.8, swing)) * 0.55 : 0;
+    const street = new THREE.Vector3(side * 0.19, s.lift + Math.sin(swing * Math.PI) * 0.09, far).applyQuaternion(this.ground), work = Math.sin(push * Math.PI) * foot, squeeze = Math.max(0, -s.give), load = (s.wait?.weight ?? 0) * foot;
+    const low = 0.028 + s.tuck * 0.05 + s.brake * 0.035 + squeeze * 0.9 + work * 0.03, hips = f.hips.clone().add(new THREE.Vector3(side * (0.035 * foot + 0.03 * load) - s.bend * 0.03, mix(K.deck, 0.012, foot) - low + Math.max(0, s.give) * 0.6 + s.shake * 0.3, 0.03 + s.brake * 0.07 + squeeze * 0.35 - work * 0.05));
+    const free: Free = {
+      hips, bow: 0.1 + s.tuck * 0.3 + work * 0.2 + squeeze * 1.3 + s.brake * 0.05, side: 0, shrug: 0, stand: 1,
+      leg: (e) => {
+        const mine = e === side ? foot : 0, deck = new THREE.Vector3(e * 0.036, K.deck, e === side ? 0.15 : -0.1);
+        if (mine) { deck.lerp(street, mine); deck.y += Math.sin(Math.min(1, s.foot) * Math.PI) * 0.07; }
+        return { thigh: 0, shin: 0, out: 0, toes: 0, to: deck, flat: heel * mine, turn: mix(e === side ? 0.5 : 0.12, 0.08, mine), on: new THREE.Quaternion().slerp(this.ground, mine) };
+      },
+    };
+    const calm: Ride = { ...s, phase: 0, stand: 0, foot: 0, push: 0, tuck: s.tuck * 0.5, wait: undefined };
+    f.pose(calm, this.sway, (e) => ({ at: new THREE.Vector3(K.grip.x * e, K.grip.y, K.grip.z).sub(K.steer).applyQuaternion(this.steer).add(K.steer), along: new THREE.Vector3(K.along.x * e, K.along.y, K.along.z).applyQuaternion(this.steer) }), (e) => f.foot(e), this.ground, free);
+    f.wind.value = clamp(Math.abs(s.v) / 16, 0, 1.3);
+    f.ease(this.eased, this.way); f.settle(); this.wear();
+  }
+
   /** roll: how the group leans, so that the foot finds the ground. rolled: metres since the start. */
   pose(s: Ride, roll: number, rolled: number) {
+    if (this.kicks && this.scooter) { this.scoot(s, roll, rolled); return; }
     const b = this.bike; b.group.matrixAutoUpdate = true;
     const beat = Math.sin(s.phase), tilt = beat * 0.115 * s.stand * s.push; this.roll = roll;
     about(Z, tilt, this.sway); about(Z, -this.roll, this.ground); about(BIKE.axis, -s.bars, this.steer);
@@ -332,14 +377,16 @@ export class Cyclist {
   /** Goes on with the change. */
   turn(dt: number, duration = 0.4) {
     this.open = clamp(this.open + (this.on ? dt / 0.5 : -dt / 0.38), 0, 1);
+    this.traded = Math.min(1, this.traded + dt / 0.45);
     if (!this.skiing) this.shown = clamp(this.shown + (this.on ? -dt / 0.75 : dt / Math.min(duration, 0.4)), 0, 1);
     this.dress();
   }
   /** Sets the light on the figure. body: where it is in the world. Returns how strongly the rear light shines. */
-  light(body: THREE.Matrix4, flood = 0) { const rear = this.on ? 0 : this.bike.show.value; readable(body, rear, flood); return rear * world.night.value; }
-  /** Whether the bicycle that was left behind can still be seen. */ get left() { return this.on && this.shown > 0; }
+  light(body: THREE.Matrix4, flood = 0) { const rear = this.on ? 0 : this.mount.show.value; readable(body, rear, flood, this.kicks ? this.scooter?.at.tail : undefined); return rear * world.night.value; }
+  /** Whether what was left behind can still be seen. */ get left() { return this.on && this.shown > 0; }
   private dress() {
-    const b = this.bike, p = this.pack; b.show.value = smooth(0, 0.85, this.shown); b.group.visible = this.shown > 0;
+    const p = this.pack, mount = this.mount;
+    for (const b of [this.bike, this.scooter?.model]) if (b) { const share = smooth(0, 1, this.traded), k = this.shown * (b === mount ? share : 1 - share); b.show.value = smooth(0, 0.85, k); b.group.visible = k > 0; }
     if (this.skier) this.skier.group.visible = this.skiing;
     if (!p) this.open = 0;
     this.figure.bag(this.open < 0.3, this.skiing); if (p) { p.group.visible = this.open > 0.02; p.dust.visible = this.on; }

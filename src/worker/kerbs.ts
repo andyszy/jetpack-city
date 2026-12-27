@@ -128,10 +128,12 @@ function bends(l: Approach): ([number, number] | null)[] {
 export interface Plan { roads: Near; walks: Near; kerbs: Edge[]; rims: Edge[] }
 
 /** Works out all roadways, pavements and corners of a tile before anything is drawn. */
-export function planStreets(lines: Line[], courts: Court[][] = []): Plan {
+export function planStreets(lines: Line[], courts: Court[][] = [], rail?: (p: number[], f: Spot, h: number) => void): Plan {
   const plan: Plan = { roads: new Near(), walks: new Near(), kerbs: [], rims: [] }, rounds: Piece[] = [], more: Piece[] = [];
   lines.forEach((l, nth) => {
-    if (l.rank < 2 || l.rank === RAIL) return;
+    // A streetcar can leave traffic and run down the median. Neither
+    // sidewalk should cover the track when the carriageways part.
+    if (l.rank < 2 || (l.rank === RAIL && !l.tram)) return;
     const of = l, own = (nth % 5) * 0.0025, m = bends(l), all = l.half + l.walk;
     for (let i = 1; i < l.s.length; i++) {
       const o = i * 2 - 2, d = l.s[i] - l.s[i - 1];
@@ -140,6 +142,8 @@ export function planStreets(lines: Line[], courts: Court[][] = []): Plan {
       const band = (a: number, b: number) => [ax + M[0] * a, az + M[1] * a, bx + N[0] * a, bz + N[1] * a, bx + N[0] * b, bz + N[1] * b, ax + M[0] * b, az + M[1] * b];
       const edge = (a: number): Edge => { const s = Math.sign(a), e = band(a, a); return { ax: e[0], az: e[1], bx: e[2], bz: e[3], nx: -dz * s, nz: dx * s, ins: [-M[0] * s, -M[1] * s, -N[0] * s, -N[1] * s], of }; };
       plan.roads.add({ poly: band(-l.half, l.half), f, own, of });
+      // Both ends of a rail share the streetcar bed's cross section at each bend.
+      if (l.tram && rail) for (const a of [-.72, .72]) rail(band(a - .085, a + .085), f, own);
       plan.kerbs.push(edge(-l.half), edge(l.half));
       if (l.walk) for (const s of [-1, 1]) {
         const p = band(s * l.half, s * all);
@@ -243,7 +247,7 @@ export function layPavements(plan: Plan, g: Ground, walk: Surf, curb: Surf, pave
     for (const [r, sides] of plan.roads.at(w.poly)) { parts = subtract(parts, r.poly, sides); if (!parts.length) break; }
     // Where the pavement of another street lies already there is no second one, or their joints would cross each other.
     if (parts.length) for (const [r, sides, k] of plan.walks.at(w.poly)) if (k < n && (r.of !== w.of || Math.abs(r.f.dx * w.f.dz - r.f.dz * w.f.dx) > 0.01)) { parts = subtract(parts, r.poly, sides); if (!parts.length) break; }
-    for (const p of parts) if (Math.abs(area2(p)) > 1.6 || belongs(plan, p.reduce((a, v, i) => a + (i % 2 ? 0 : v), 0) / (p.length / 2), p.reduce((a, v, i) => a + (i % 2 ? v : 0), 0) / (p.length / 2))) g.drape(walk, p, pave, SLABS, RISE.walk, w.f);
+    for (const p of parts) if (Math.abs(area2(p)) > 1.6 || belongs(plan, p.reduce((a, v, i) => a + (i % 2 ? 0 : v), 0) / (p.length / 2), p.reduce((a, v, i) => a + (i % 2 ? v : 0), 0) / (p.length / 2))) g.path(walk, p, pave, SLABS, RISE.walk, w.f, true);
   }
   /** Which parts of an edge no roadway covers, and no landmark that paves its own ground. */
   const open = (e: Edge) => {
@@ -264,13 +268,13 @@ export function layPavements(plan: Plan, g: Ground, walk: Surf, curb: Surf, pave
       if ((b - a) * len < 0.03 || ((b - a) * len < 1.2 && !belongs(plan, e.ax + dx * (a + b) * 0.5 + e.nx * 0.3, e.az + dz * (a + b) * 0.5 + e.nz * 0.3))) continue;
       upright(g, curb, e, a, b, 0.0, RISE.walk + 0.018, -e.nx, -e.nz, stone, KERBSTONE);
       const [x0, z0, x1, z1] = [e.ax + dx * a, e.az + dz * a, e.ax + dx * b, e.az + dz * b], [ox, oz] = [e.nx * STONE, e.nz * STONE];
-      g.drape(curb, [x0, z0, x1, z1, x1 + ox, z1 + oz, x0 + ox, z0 + oz], stone, KERBSTONE, RISE.walk + 0.018, f);
+      g.path(curb, [x0, z0, x1, z1, x1 + ox, z1 + oz, x0 + ox, z0 + oz], stone, KERBSTONE, RISE.walk + 0.018, f, true);
       const l = e.of, q = e.ins;
       if (!l || !q || l.stone || l.dirt) continue;
       // Seen from the kerb the roadway lies on the side where v grows.
       const w = 1.4, by = (t: number, i: number) => (q[i] + (q[i + 2] - q[i]) * t) * w, turn = -e.nx * -f.dz - e.nz * f.dx < 0 ? -1 : 1;
       const gutter = [x0, z0, x1, z1, x1 + by(b, 0), z1 + by(b, 1), x0 + by(a, 0), z0 + by(a, 1)];
-      for (const p of g.offBank?.(gutter) ?? [gutter]) g.drape(road, p, l.slabs ? 0xff0000 : l.pan ? 0x800000 : 0, GUTTER, RISE.road + 0.0125, turn < 0 ? { x: e.bx, z: e.bz, dx: -f.dx, dz: -f.dz } : f);
+      for (const p of g.offBank?.(gutter) ?? [gutter]) g.path(road, p, l.slabs ? 0xff0000 : l.pan ? 0x800000 : 0, GUTTER, RISE.road + 0.0125, turn < 0 ? { x: e.bx, z: e.bz, dx: -f.dx, dz: -f.dz } : f, true);
     }
   }
   for (const e of plan.rims) if (!gone(e)) {

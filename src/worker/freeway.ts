@@ -4,6 +4,7 @@ import { broad, DOWN, LEFT, LOOK, type Mark, POLE, RIGHT, SHIELD } from '../shar
 import { GANTRIES, KNOWN, METERS, MILES } from './gantries';
 import { CAST, DIRT, GRAVEL, GROWN, type Ground, HOUSE, type Mask, MESH, PAINT, PLAIN, ROAD, STAND, type Surf, WATER, WOOD } from './geom';
 import type { Highway } from './lanes';
+import type { Walks } from './lots';
 import { face, type Rim, type Spans } from './spans';
 import { halfAt, type Line, lineOf, type Names, type Spot, spot, WHITE, yawOf } from './streets';
 import { EXT, RAIL, type Way } from './ways';
@@ -17,6 +18,7 @@ export interface Route { /** Like I-5. */ name: string; no: number; pts: number[
 /** The end of a tunnel, and the way into it. */
 export interface Mouth { x: number; z: number; dx: number; dz: number; half: number }
 interface Site {
+  walks: Walks;
   lines: Line[]; bridges: Way[]; rims: Rim[]; spans: Spans; exits: Exit[]; routes: Route[]; mouths: Mouth[]; names: Names; g: Ground; mask: Mask;
   tx: number; ty: number; k: number; x0: number; z0: number; size: number; seed: number; deck: Surf; roof: Surf; use: Surf;
   props: { cars: number[]; lamps: number[]; posts: number[] };
@@ -436,6 +438,9 @@ export function furnishFreeways(site: Site): { boards: Board[]; solid: number[] 
   /** Parked cars, their bays and wire fences below the decks, where the ground is level and nothing else is there. */
   function shade() {
     const full = new Set<number>(), piers = new Set<number>(), bad = HOUSE | WATER | ROAD | WOOD;
+    // The mask can miss the edge of a narrowed street. For surveyed widths
+    // check the full bay with three discs that meet along both long sides.
+    const surveyed = lines.some(l => l.section), pad = Math.hypot(BAY / 2, 1.25);
     for (let i = 0; i < spans.posts.length; i += 4) for (const a of [-1.6, 0, 1.6]) for (const b of [-1.6, 0, 1.6]) piers.add(id(spans.posts[i] + a, spans.posts[i + 1] + b, 1.6));
     const line = (ax: number, az: number, bx: number, bz: number) => { const l = Math.hypot(bx - ax, bz - az), X = (-(bz - az) / l) * 0.05, Z = ((bx - ax) / l) * 0.05; g.drape(use, [ax + X, az + Z, ax - X, az - Z, bx - X, bz - Z, bx + X, bz + Z], WHITE, PAINT, 0.02); };
     const rough = (x: number, z: number) => hash(seed + 9, Math.floor(x / 90) * 977 + Math.floor(z / 90)) < 0.3;
@@ -452,14 +457,17 @@ export function furnishFreeways(site: Site): { boards: Board[]; solid: number[] 
         for (let s = 3; s + BAY < l.len - 2; s += BAY) {
           const q = at(s + BAY / 2, 0), h = g.height(q.x, q.z), a = at(s + BAY / 2, -2.5), b = at(s + BAY / 2, 2.5);
           const open = hash(seed + n * 3 + side, Math.floor(s / 38)) < 0.62 && inside(q.x, q.z) && !rough(q.x, q.z) && y(s) - h > 4.2 && [q, a, b].every((p) => !(mask.at(p.x, p.z) & bad) && !full.has(id(p.x, p.z, 2.2))) && !piers.has(id(q.x, q.z, 1.6)) && !piers.has(id(a.x, a.z, 1.6)) && !piers.has(id(b.x, b.z, 1.6)) && Math.abs(g.height(a.x, a.z) - g.height(b.x, b.z)) < 0.5 && Math.abs(g.height(at(s, 0).x, at(s, 0).z) - g.height(at(s + BAY, 0).x, at(s + BAY, 0).z)) < 0.3;
-          if (!open) { first = true; continue; }
+          if (!open || site.walks.bay(q) || (surveyed && [q, a, b].some(p => near(p.x, p.z, pad).some(r => !r.b.y && r.b.of.section)))) { first = true; continue; }
           for (const p of [q, a, b]) full.add(id(p.x, p.z, 2.2));
-          for (const e of first ? [0, BAY] : [BAY]) { const c = at(s + e, -2.5), d = at(s + e, 2.5); line(c.x, c.z, d.x, d.z); }
+          for (const e of first ? [0, BAY] : [BAY]) {
+            const c = at(s + e, -2.5), d = at(s + e, 2.5);
+            if (!site.walks.stripe(c.x, c.z, d.x, d.z)) line(c.x, c.z, d.x, d.z);
+          }
           first = false;
           const r = hash(seed + n, Math.round(s * 10) + side);
           if (r > 0.6) continue;
-          const nose = r < 0.42 ? 1 : -1, dx = -q.dz * side * nose, dz = q.dx * side * nose, S = Math.sin(yawOf(dx, dz)), C_ = -Math.cos(yawOf(dx, dz));
-          props.cars.push(q.x + x0, h + 0.01, q.z + z0, yawOf(dx, dz) + (r - 0.3) * 0.08, Math.atan2(g.height(q.x + S * 1.4, q.z + C_ * 1.4) - g.height(q.x - S * 1.4, q.z - C_ * 1.4), 2.8), hash(seed + n * 7, Math.round(s) * 2 + side), Math.atan2(g.height(q.x - C_ * 0.8, q.z + S * 0.8) - g.height(q.x + C_ * 0.8, q.z - S * 0.8), 1.6));
+          const nose = r < 0.42 ? 1 : -1, dx = -q.dz * side * nose, dz = q.dx * side * nose;
+          props.cars.push(q.x + x0, 0, q.z + z0, yawOf(dx, dz) + (r - 0.3) * 0.08, 0, hash(seed + n * 7, Math.round(s) * 2 + side), 0);
         }
       }
     });

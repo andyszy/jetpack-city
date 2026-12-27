@@ -92,6 +92,80 @@ function riverWalk(): Omit<Landmark,'build'|'late'> {
 
 export default [
   ...later,
+  // campus
+  ...from(() => import('./places/campus'), 1100, {
+    name: 'Campus Martius', lat: 42.331553, lon: -83.046553, look: 359.5, clear: 3,
+    spots: [[0.4, 24.7, 3], [0, -28.2, 3], [0.1, -52.5, 3]],
+    frontage: { width: 18, noParking: 12.8, free: [[0, 0, 12.8], [0, -26, 10], [0, -41, 10]],
+      lights: [[0, 3, 0, 65, 15, 0, 0, 0.48, 0.83, 1], [0.4, 3, 30, 60, 12, 0, 0, 1, 0.62, 0.3],
+        [-8.6, 6.3, -43, 85, 17, 0, 0, 1, 0.81, 0.52], [8.6, 6.3, -21, 85, 17, 0, 0, 1, 0.81, 0.52]] },
+    floor() {
+      // The rink becomes a single close-cut lawn in summer. The apron continues under the shell.
+      const apron = [-15.4,-55, 11,-55, 13.5,-47, 13.5,-10, -15.4,-10];
+      const north = [-24,-61, 10,-61, 11,-55, -24,-55];
+      const panel = (p: number[], rgb: number, kind: number) =>
+        ({ p, rgb, kind, f: { x: 0, z: 0, dx: 1, dz: 0 }, up: .04, clear: true });
+      const rink = (r: number) => [-8-r,-49-r, 5+r,-49-r, 8+r,-46-r, 8+r,-15+r, -8-r,-15+r];
+      return { x: 0, z: 0, own: [apron, north], kerbs: [], slabs: [
+        panel(rink(0), 0x79994a, 2.125), panel(rink(.32), 0xd5c9b2, 7), panel(apron, 0xb1ada6, 1),
+        { ...panel(north, 0xb1ada6, 1), up: [.19,.19,.04,.04] },
+      ] };
+    },
+    body: [
+      [[-8.9,-9.1],[8.9,-9.1],[8.9,9.1],[-8.9,9.1]], [[-5.7,20],[6.5,20],[6.5,29],[-5.7,29]],
+      Array.from({ length: 8 }, (_, i): [number, number] => {
+        const a = Math.PI / 8 + i * Math.PI / 4;
+        return [7.5 + 3.1 * Math.cos(a), 42 + 3.1 * Math.sin(a)];
+      }),
+      ...[-1, 1].flatMap(s => [
+        [4*s,-55,.24],[4*s,-49.7,.24],[6*s,-36.2,.1],[6*s,-28.2,.1],[6*s,-20.2,.1],
+        [8.6*s,-43,.43],[8.6*s,-32,.43],[8.6*s,-21,.43],[.4+8*s,17.2,.13],[.4+8*s,31,.13],
+      ]).map(([x,z,r]): [number, number][] => [[x-r,z-r],[x+r,z-r],[x+r,z+r],[x-r,z+r]]),
+      ...[-8, 8].flatMap(x => [-38.8, -16.5].map((z): [number, number][] => [[x-1.15,z-.5],[x+1.15,z-.5],[x+1.15,z+.5],[x-1.15,z+.5]])),
+    ],
+  }),
+  ...from(() => import('./places/arenas'), 1150, {
+    name: 'Little Caesars Arena', lat: 42.341, lon: -83.055, look: 330, clear: 89,
+    spots: [[72,71,21],[-48,82,13],[79,-48,9]],
+    body: [[[-74,-91],[59,-91],[59,-62],[75,-66],[82,-32],[82,-27],[76,85],[62,85],[58,67],
+      [40,71],[40,80],[15,87],[-72,87],[-72,76],[-61,73],[-73,26]]],
+    floor() {
+      // The sidewalk angles away from the north doors. Follow its back edge into the corner.
+      const wood = [74,-66,91.5,-66,88,-16,80,-16], henry = [13,76,58,66,63,89,16,94];
+      const slope = [74,-72,91.5,-72,91.5,-66,74,-66];
+      const slab = (p:number[],up:number|number[],dx:number,dz:number,rgb=0xa9a69f,kind=1) =>
+        ({p,up,rgb,kind,f:{x:0,z:0,dx,dz},clear:true});
+      return {x:0,z:0,own:[wood,slope,henry],kerbs:[
+        {p:[74,-72,74,-66],up:[.026,.19],rgb:0xb2aca3},
+        {p:[91.5,-72,91.5,-66],up:[.19,.19],rgb:0xb2aca3},
+      ],slabs:[
+        slab(slope,[.026,.026,.19,.19],.98,-.202),
+        slab([78,-51,80,-51.4,84,-32,82,-31.6],.19,.98,-.202,0x8f5745,13.0625),
+        slab(wood,.19,.98,-.202),
+        slab([40,73,58.5,69,58.8,70.4,40.3,74.4],.026,.977,-.211,0x8f5745,13.0625),
+        slab(henry,.026,.977,-.211,0xada59c),
+      ]};
+    },
+    frontage: {width:0,noParking:0,free:[[49,73,9],[82,-48,10],[72,87,8]],
+      lights:[[49,4,73,66,14,0,0,1,.65,.34],[81,5,67,44,12,0,0,1,.69,.37],[82,5,-48,72,14,0,0,1,.7,.36]]},
+  }, {
+    name: 'Ford Field', lat: 42.33995, lon: -83.0456, look: 334, clear: 104,
+    spots: [[7,119,14]],
+    body: [[[-122,-102],[-104,-102],[-104,-115],[-77,-115],[-77,-124],[-64,-124],[-64,-118],[-11,-118],
+      [-11,-129],[6,-129],[6,-118],[57,-118],[57,-124],[74,-124],[74,-119],[121,-119],[121,119],
+      [94,119],[94,155],[60,155],[60,125],[31,125],[31,133],[16,133],[16,155],[-19,155],[-19,128],
+      [-31,128],[-31,155],[-113,155],[-113,141],[-108,141],[-108,119],[-88,119],[-88,109],
+      [-98,104],[-107,97],[-112,89],[-115,78],[-114,63],[-122,63]]],
+    floor() {
+      // Carry the raised walk around Gate A, easing down to the plaza beyond the last curb.
+      const walk = [-125,80,-102,80,-102,94,-125,94], ramp = [-123.25,94,-102,94,-102,100,-123.25,100];
+      const slab = (p:number[],up:number|number[]) => ({p,up,rgb:0xa9a69f,kind:1,f:{x:-123,z:94,dx:1,dz:0},clear:true});
+      return {x:0,z:0,own:[walk,ramp],kerbs:[{p:[-123.25,100,-123.25,94],up:[.19,.19],rgb:0xb2aca3}],
+        slabs:[slab(walk,.19),slab(ramp,[.19,.19,.026,.026])]};
+    },
+    frontage: {width:0,noParking:0,free:[[-124,-47,4],[-124,-14,4],[-124,18,4],[-124,51,4],[-129,95,6],[-119,71,7],[-117,87,10],[-105,103,9],[-92,111,8]],
+      lights:[[-119,4,73],[-116,4,88],[-107,4,100],[-95,4,108]].map(([x,y,z])=>[x,y,z,47,11,0,0,1,.78,.54])},
+  }),
   // Belle Isle
   ...from(() => import('./places/aquarium'), 730, {
     name: 'Belle Isle Aquarium', lat: 42.3363056, lon: -82.9851841, look: 342.3, clear: 12,
@@ -116,6 +190,9 @@ export default [
     body: [ngon(18.3,64)],
   }),
   ...from(() => import('./places/renaissance'), 1250, center),
+  ...from(() => import('./places/crowns'), 4600, {
+    name: 'Renaissance Center lights', lat: 42.3289835, lon: -83.039758, look: 330.5, roaming: true,
+  }),
   ...from(() => import('./places/riverwalk'), 1160, riverWalk()),
   ...from(() => import('./places/guardian'), 1800, {
     name: 'Guardian Building', lat: 42.32956, lon: -83.046094, clear: 26, look: 240,

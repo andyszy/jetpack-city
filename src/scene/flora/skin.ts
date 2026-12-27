@@ -13,7 +13,7 @@ import palmsC from '../../assets/flora/palms-c.webp?url';
 import palmsN from '../../assets/flora/palms-n.webp?url';
 import { back, moving } from '../film/marks';
 import { LIT } from '../light';
-import { ROOM, world as shared } from '../materials';
+import { makeRoom, world as shared } from '../materials';
 import { sheet, small } from '../pack';
 import { BARK } from './body';
 import type { Look } from './grow';
@@ -115,16 +115,16 @@ export function leafSkin(p: Page): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaTest: 0.42, alphaToCoverage: !p.cut });
   Object.assign(moving(m).defines!, { LEAF: '', CROWN: '' });
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uTime: shared.time, uWas: shared.was, ...back, uCards: { value: p.cards }, uSlopes: { value: p.slopes }, uCut: { value: p.cut }, uCome: shared.come, uSnow: shared.snow, uClear: shared.clear });
+    Object.assign(s.uniforms, { uTime: shared.time, uWas: shared.was, ...back, uCards: { value: p.cards }, uSlopes: { value: p.slopes }, uCut: { value: p.cut }, uCome: shared.come, uSnow: shared.snow });
     vertex(s);
     // Each bunch shares a beat (leaf.z). A different share of each tree is in flower.
     s.vertexShader = s.vertexShader.replace('#include <color_vertex>', `#include <color_vertex>
       if (own.y < 0. && fract(leaf.z * 7.31 + own.z) >= -own.y) vColor.rgb = vec3(${FOLIAGE.join(',')});`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec4 vLeaf; varying vec3 vOwn; varying vec2 vCard; uniform sampler2D uCards, uSlopes; uniform float uClear; float vShade; vec3 bent_;${TONE}${COVER}`)
+      .replace('#include <common>', `#include <common>\nvarying vec4 vLeaf; varying vec3 vOwn; varying vec2 vCard; uniform sampler2D uCards, uSlopes; float vShade; vec3 bent_;${TONE}${COVER}`)
       .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${SWAP}${AGAINST}`)
       .replace('#include <color_fragment>', /* glsl */ `
-  ${ROOM} swap_(vOwn.x, vLeaf.z); ${WAYS}
+  swap_(vOwn.x, vLeaf.z); ${WAYS}
   { vec4 c = card_(vCard), s = texture2D(uSlopes, vCard); float green = smoothstep(.04, .16, s.b); vec3 flat_ = normalize(cross(px_, py_));
     // Farther away single leaves melt into each other and would vanish. A card seen from its edge would be a streak.
     diffuseColor.a = min(1., c.a) * smoothstep(.03, .16, abs(dot(flat_, normalize(vViewPosition))));
@@ -136,20 +136,20 @@ export function leafSkin(p: Page): THREE.MeshLambertMaterial {
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normalize(vNormal) + bent_ * faceDirection);');
   };
   m.customProgramCacheKey = () => 'flora leaves';
-  return m;
+  return makeRoom(m);
 }
 /** Trunks and branches of one look. */
 export function barkSkin(p: Pictures, look: Look): THREE.MeshLambertMaterial {
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), tone = new THREE.Color(look.wood ?? 0xffffff), peel = new THREE.Vector4(...(look.peel ?? [0, 0, 0, 0]));
   moving(m);
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uTime: shared.time, uWas: shared.was, ...back, uBark: { value: p.bark }, uWood: { value: tone }, uPeel: { value: peel }, uCome: shared.come, uSnow: shared.snow, uClear: shared.clear });
+    Object.assign(s.uniforms, { uTime: shared.time, uWas: shared.was, ...back, uBark: { value: p.bark }, uWood: { value: tone }, uPeel: { value: peel }, uCome: shared.come, uSnow: shared.snow });
     vertex(s);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec4 vLeaf; varying vec3 vOwn; varying vec2 vCard; uniform mediump sampler2DArray uBark; uniform vec3 uWood; uniform vec4 uPeel; uniform float uClear; vec3 bent_;${WOOD}`)
+      .replace('#include <common>', `#include <common>\nvarying vec4 vLeaf; varying vec3 vOwn; varying vec2 vCard; uniform mediump sampler2DArray uBark; uniform vec3 uWood; uniform vec4 uPeel; vec3 bent_;${WOOD}`)
       .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${SWAP}`)
       .replace('#include <color_fragment>', /* glsl */ `
-  ${ROOM} swap_(vOwn.x); ${WAYS}
+  swap_(vOwn.x); ${WAYS}
   { float k = bark_(); vec3 at = vec3(k == 1. ? vCard * vec2(1., .5) : vCard, k), c = texture(uBark, at).rgb, n = texture(uBark, at + vec3(0., 0., ${BARKS}.)).rgb;
     // Moss grows out of the grooves, on what faces up or north.
     vec3 turn = (vec4(normalize(vNormal), 0.) * viewMatrix).xyz;
@@ -163,7 +163,7 @@ export function barkSkin(p: Pictures, look: Look): THREE.MeshLambertMaterial {
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(normalize(vNormal) + bent_);');
   };
   m.customProgramCacheKey = () => 'flora bark';
-  return m;
+  return makeRoom(m, true);
 }
 /** Holes in a shadow that stay where they are on the plant: own.x tells what share is left. With them the shadow of a tree stays as deep when its version changes. */
 export const HOLES = /* glsl */ `

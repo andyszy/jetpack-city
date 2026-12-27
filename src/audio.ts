@@ -6,7 +6,7 @@ import { rush } from './scene/rush';
 const remember = (v?: string): string | null => { try { if (v !== undefined) localStorage.setItem('muted', v); return localStorage.getItem('muted'); } catch { return null; } };
 
 /** What there is to hear. push, brake, effort, stand: shares from 0 to 1. sea: how near open water is. */
-export interface Heard { skiing?: boolean; edge?: number; v: number; push: number; pace: number; phase: number; brake: number; effort: number; air: boolean; surface: Surface; wet: number; night: number; sea: number; /** Streets with traffic around. */ busy: number; flying: boolean; /** How hard the jetpack pushes, below zero without one, and how high it is. */ jet: number; high: number; outside: boolean }
+export interface Heard { skiing?: boolean; /** On the electric scooter, and where in a push with the foot. */ scooter?: boolean; kick?: number; edge?: number; v: number; push: number; pace: number; phase: number; brake: number; effort: number; air: boolean; surface: Surface; wet: number; night: number; sea: number; /** Streets with traffic around. */ busy: number; flying: boolean; /** How hard the jetpack pushes, below zero without one, and how high it is. */ jet: number; high: number; outside: boolean }
 interface Layer { gain: GainNode; tone: BiquadFilterNode; loud: number }
 
 /** Metres between two joints, and how hard they hit. */
@@ -19,7 +19,7 @@ export class Sound {
   private out!: GainNode; private echo!: GainNode; private white!: AudioBuffer; private deep!: AudioBuffer; private click!: AudioBuffer;
   private layers: Record<string, Layer> = {};
   private hub = 0; private joint = 0; private breath = 0; private gull = 6; private horn = 25; private passing = 8; private whoosh = 0; private drop = 0; private gust = 0; private time = 0; private wasAir = false; private fan = 0; private wasFan = false;
-  private whine!: GainNode; private tear!: GainNode; private pipes: { o: OscillatorNode; times: number }[] = [];
+  private whine!: GainNode; private tear!: GainNode; private motor!: GainNode; private poles: { o: OscillatorNode; times: number }[] = []; private wasKick = 0; /** Whether the scooter has said hello yet. */ private awake = false; private pipes: { o: OscillatorNode; times: number }[] = [];
   muted = remember() === '1';
 
   /** Browsers only allow sound after a key or a touch. */
@@ -83,6 +83,21 @@ export class Sound {
       o.connect(g).connect(pan).connect(this.whine); o.start(); this.pipes.push({ o, times: times * off });
     }
   }
+  /** The motor in the hub of the scooter: a soft hum that rises with the speed, about 88 Hz for each metre a second, with a weaker one an octave below. Louder while it pulls or brakes. */
+  private hum(h: Heard, s: number, down: boolean) {
+    const ac = this.ac!, now = ac.currentTime, on = !!h.scooter && !h.skiing && !h.flying && h.jet < 0;
+    if (on && !this.motor) {
+      const dull = ac.createBiquadFilter(); dull.frequency.value = 1100; this.motor = ac.createGain(); this.motor.gain.value = 0; this.motor.connect(dull).connect(this.out);
+      const wave = ac.createPeriodicWave(new Float32Array(5), new Float32Array([0, 1, 0.2, 0.06, 0.02]), { disableNormalization: true });
+      for (const [times, loud] of [[1, 1], [0.5, 0.45], [1.006, 0.5]]) { const o = ac.createOscillator(), g = ac.createGain(); o.setPeriodicWave(wave); g.gain.value = loud; o.connect(g).connect(this.motor); o.start(); this.poles.push({ o, times }); }
+    }
+    if (!this.motor) return;
+    if (on && !this.awake && h.push > 0) this.chime();
+    this.motor.gain.setTargetAtTime(on ? smooth(0.5, 3, s) * (0.0022 + 0.007 * Math.max(h.push, h.brake * 0.8)) * (h.outside ? 1 : 1.25) * (h.air ? 0.8 : 1) : 0, now, 0.07);
+    for (const p of this.poles) p.o.frequency.setTargetAtTime(Math.max(40, s * 88) * p.times, now, 0.04);
+    // The sole on the street with every push.
+    const k = on && down ? h.kick ?? 0 : 0; if (k && k < 0.45 && !(this.wasKick && this.wasKick < 0.45)) { this.knock(0.035, 210, 0.06); this.play(this.white, 0.012, 0, 0.6, 0, 0.16); } this.wasKick = k;
+  }
   effects() { return this.ac && !this.muted ? { ac: this.ac, out: this.out } : null; }
   mute(on = !this.muted) { this.muted = on; remember(on ? '1' : '0'); if (this.asleep && this.out) this.out.gain.setTargetAtTime(on ? 0 : 0.8, this.asleep.currentTime, 0.05); }
 
@@ -112,16 +127,17 @@ export class Sound {
     } else {
       // Tyres: a hum that rises with the speed, coarser off the asphalt, and spray in the wet.
       const rough = { road: 0.12, deck: 0.3, walk: 0.3, slabs: 0.6, setts: 1, open: 0.8 }[h.surface], roll = down ? Math.min(1, s / 9) : 0;
-      this.set('roll', roll * (0.3 + rough * 0.34) * (h.surface === 'setts' ? 0.75 + Math.random() * 0.6 : 1), 170 + s * 16, h.surface === 'setts' ? 0.015 : 0.06); this.set('hum', roll * roll * 0.05 * (1 - rough * 0.5) * (1 - h.wet * 0.3), 380 + s * 34, 0.08); this.set('grit', roll * (h.surface === 'open' ? 0.075 : 0.012 + rough * 0.02), 1500 + s * 50, 0.06);
+      this.set('roll', roll * (h.scooter ? 1.4 : 1) * (0.3 + rough * 0.34) * (h.surface === 'setts' ? 0.75 + Math.random() * 0.6 : 1), 170 + s * 16, h.surface === 'setts' ? 0.015 : 0.06); this.set('hum', roll * roll * 0.05 * (1 - rough * 0.5) * (1 - h.wet * 0.3), 380 + s * 34, 0.08); this.set('grit', roll * (h.surface === 'open' ? 0.075 : 0.012 + rough * 0.02), 1500 + s * 50, 0.06);
       this.set('spray', down ? h.wet * Math.min(1, s / 9) ** 1.4 * 0.13 : 0, 2600 + s * 60, 0.1);
       this.set('brake', down ? h.brake * smooth(0.4, 4, s) * (0.045 + h.wet * 0.05) : 0, 1500 + s * 45 + Math.sin(t * 90) * 60, 0.03);
     }
     const j = JOINTS[h.surface];
     if (j && down && s > 0.7) { this.joint += (s * dt) / j[0]; if (this.joint >= 1) { this.joint %= 1; const loud = j[1] * Math.min(1, 0.25 + s / 11) * 0.15; this.knock(loud, 150 + Math.random() * 50, 0.05); this.knock(loud * 0.7, 160 + Math.random() * 50, 0.05, Math.min(0.3, 1.115 / s)); } }
+    this.hum(h, s, down);
     // The chain runs over the teeth, louder when the leg pushes down. Whoever rolls along hears the hub tick.
     const beat = Math.abs(Math.sin(h.phase));
-    this.set('chain', h.push > 0.05 && h.pace > 0.1 && down ? h.push * (0.006 + 0.013 * beat) * Math.min(1, h.pace) : 0, 2500 + h.pace * 700, 0.03);
-    const rolls = !h.skiing && h.push < 0.3 && s > 0.6 && !h.flying && !jet ? s * CLICKS - Math.max(0, h.pace) * 30 : 0;
+    this.set('chain', h.push > 0.05 && h.pace > 0.1 && down && !h.scooter ? h.push * (0.006 + 0.013 * beat) * Math.min(1, h.pace) : 0, 2500 + h.pace * 700, 0.03);
+    const rolls = !h.skiing && !h.scooter && h.push < 0.3 && s > 0.6 && !h.flying && !jet ? s * CLICKS - Math.max(0, h.pace) * 30 : 0;
     if (rolls > 1) { let n = 0; for (this.hub += rolls * dt; this.hub >= 1 && n < 6; this.hub--, n++) this.play(this.click, (0.05 + Math.random() * 0.012) * smooth(0, 6, rolls), ((this.hub - 1) / rolls) * -1 + dt + 0.01, 0.94 + Math.random() * 0.1); if (this.hub > 1) this.hub %= 1; }
     // Breath: in quickly and high, out slowly and low.
     this.breath = (this.breath + dt * (0.32 + h.effort * 0.42)) % 1;
@@ -158,10 +174,10 @@ export class Sound {
   /** No wind and no rain from a tab that nobody looks at. */
   sleep(on: boolean) { if (this.ac) void (on ? this.ac.suspend() : this.ac.resume()); }
 
-  private play(b: AudioBuffer, loud: number, at = 0, rate = 1, side = 0) {
+  private play(b: AudioBuffer, loud: number, at = 0, rate = 1, side = 0, long = 0) {
     const ac = this.ac!, s = ac.createBufferSource(), g = ac.createGain(); s.buffer = b; s.playbackRate.value = rate; g.gain.value = loud;
     if (side) { const p = ac.createStereoPanner(); p.pan.value = side; s.connect(g).connect(p).connect(this.out); } else s.connect(g).connect(this.out);
-    s.start(ac.currentTime + Math.max(0, at));
+    s.start(ac.currentTime + Math.max(0, at)); if (long) { g.gain.setTargetAtTime(0, ac.currentTime + at + long * 0.4, long * 0.2); s.stop(ac.currentTime + at + long * 1.6); }
   }
   /** A short dull knock: noise through a narrow gap, and a low tone under it. */
   private knock(loud: number, hz: number, long: number, at = 0) {
@@ -223,7 +239,25 @@ export class Sound {
   /** The bicycle is back under you. */
   clack() { if (!this.ac) return; this.knock(0.06, 210, 0.05); this.rattle(0.45); }
 
-  bell() { for (const at of [0, 0.17]) for (const [hz, long, loud] of [[2093, 1.7, 0.13], [2101, 1.5, 0.07], [4180, 1.0, 0.05], [5630, 0.6, 0.04], [8120, 0.3, 0.025]]) this.blip(hz, long, loud, 'sine', at); }
+  /** The scooter wakes up: three quick notes that fall and climb again, and a soft open chord. A tune of our own, not that of any scooter for hire: start, pitch, length, loudness. */
+  chime() {
+    this.awake = true;
+    for (const [at, hz, long, loud] of [
+      [0, 784, 0.5, 0.075], [0, 1568, 0.2, 0.018],
+      [0.13, 587, 0.5, 0.07], [0.13, 1175, 0.2, 0.016],
+      [0.26, 880, 0.7, 0.075], [0.26, 1760, 0.25, 0.018],
+      [0.46, 440, 1.6, 0.034], [0.46, 659, 1.4, 0.034], [0.46, 988, 1.1, 0.026],
+    ]) this.blip(hz, long, loud * 1.7, 'sine', at);
+  }
+  /** In the air the scooter waits below, so it says hello on the next ride. */ later() { this.awake = false; }
+  /** scooter: a hammer hits a small steel dome, once for each push of the thumb. */
+  bell(scooter = false) {
+    if (scooter) {
+      for (const [hz, long, loud] of [[6718, 0.9, 0.055], [4015, 1.5, 0.05], [7183, 0.35, 0.014], [1650, 0.8, 0.02], [8442, 0.18, 0.007], [10511, 0.08, 0.006]]) this.blip(hz, long, loud);
+      return;
+    }
+    for (const at of [0, 0.17]) for (const [hz, long, loud] of [[2093, 1.7, 0.13], [2101, 1.5, 0.07], [4180, 1.0, 0.05], [5630, 0.6, 0.04], [8120, 0.3, 0.025]]) this.blip(hz, long, loud, 'sine', at);
+  }
   honk() { for (const hz of [392, 494]) this.blip(hz, 0.45, 0.05, 'sawtooth'); }
   /** deep: from 0 to 1, a heavy blow under it, after a long fall. */
   thud(k: number, deep = 0) { if (!this.ac) return; const loud = clamp(0.08 + k * 0.05, 0, 0.5); this.knock(loud, 105 + Math.random() * 25, 0.13); this.rattle(Math.min(1, k * 0.35)); if (deep) this.knock(0.25 + deep * 0.4, 58, 0.3 + deep * 0.25); }

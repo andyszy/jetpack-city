@@ -158,6 +158,75 @@ const talk = (b: Body, t: number, k: number, y = 0) => {
   b.arm(1, a, [0.55, -1, 0.35], [-0.35, 0.25 + 0.15 * w(3), -0.9], [-0.75 + 0.35 * on, 0.75 * on + 0.15, 0.2], 0.16); b.arm(0, o, [-0.55, -1, 0.4], [0.45, 0.12 + 0.1 * w(3, 1), -0.88], [0.8, 0.45, 0.2], 0.2);
   b.look(NECK, 3 * w(2, 0.4)); b.bow(HEAD, 2.5 + 3 * w(4, 1)); b.tip(HEAD, 2.5 * w(1, 2));
 };
+/** The origin is the patch under the hips, not the soles of the shoes. */
+function settle(b: Body, k: number, t: number, back: number, high = .127) {
+  b.rest(); b.bow(PELVIS, -back);
+  const hip = blend(b.at(LIMB[0].thigh), b.at(LIMB[1].thigh), .5);
+  b.shift(-hip[0], high * k - hip[1], -hip[2]);
+  b.bow(CHEST, 1.1 * Math.sin(t * TURN * 2));
+}
+const glance = (b: Body, t: number) => {
+  b.look(NECK, 12 * Math.sin(t * TURN) + 4 * Math.sin(t * TURN * 2));
+  b.bow(HEAD, 3 + 2 * Math.cos(t * TURN * 2));
+};
+/** Turn the knees out, one shin in front of the other. */
+function folded(hands: 'rest' | 'talk' | 'phone' | 'cup'): Clip {
+  return { n: hands === 'cup' ? 20 : hands === 'talk' ? 16 : 8, secs: hands === 'talk' ? 6.8 : 8.3, make(b, t, m) {
+    const { k } = m;
+    settle(b, k, t, 23, .113); b.bow(SPINE, 19); b.bow(CHEST, 11);
+    for (const s of [0, 1]) {
+      const o = out(s), l = LIMB[s];
+      b.look(l.thigh, -o * 52);
+      b.leg(s, [-o * .115 * k, .105 * k, -(s ? .325 : .45) * k], -78, -12, [o, .12, -.18]);
+      b.turn(l.foot, sub(b.at(l.toe), b.at(l.foot)), -o * 62);
+      if (hands === 'rest' || (!s && hands !== 'talk')) {
+        const [x, y, z] = b.at(l.calf);
+        b.arm(s, [x - o * .075 * k, y + .11 * k, z + .035 * k], [o, -.3, .6], [-o * .6, -.18, -.85], [0, -1, 0], .15);
+      }
+    }
+    if (hands === 'talk') talk(b, t, k, .085);
+    else if (hands === 'phone') phone(b, 1, k, 28);
+    else if (hands === 'cup') {
+      const up = ease(Math.min(1, Math.max(0, 1.6 - Math.abs(t - .5) * 8)));
+      b.bow(HEAD, -8 * up); cup(b, 1, k, up);
+    } else glance(b, t);
+  } };
+}
+/** Hug the shins, or rest on a stone lip. A tread is one sixth of a metre lower. */
+function knees(where: 'grass' | 'step' | 'ledge', hands: 'rest' | 'talk' | 'brace' = 'rest'): Clip {
+  const hug = where === 'grass', hanging = where === 'ledge', brace = hands === 'brace';
+  return { n: hands === 'talk' ? 16 : 10, secs: hands === 'talk' ? 6.8 : hug ? 7.3 : 9.1, make(b, t, m) {
+    const { k } = m;
+    settle(b, k, t, brace ? 31 : 18, hug ? .082 : hanging ? .125 : .106);
+    b.bow(SPINE, brace ? 5 : hug ? 28 : 16); b.bow(CHEST, brace ? 4 : hug ? 10 : 6); b.bow(NECK, brace ? 14 : hug ? -14 : -2);
+    if (hands === 'talk') talk(b, t, k, .085);
+    else glance(b, t);
+    for (const s of [0, 1]) {
+      const o = out(s), swing = Math.sin(t * TURN * 2 + s * 2);
+      if (hanging) b.leg(s, [o * .135 * k, -.28 * k, (-.38 + .055 * swing) * k], 8, 12 + swing * 5, [o * .1, .5, -1]);
+      else b.leg(s, [o * (hug ? .095 : .16) * k, m.ankle - (hug ? 0 : 1 / 6), -(hug ? .34 + s * .035 : .46 + s * .025) * k], 9, 0, [o * .08, 1, -.5]);
+      if (hands === 'talk') continue;
+      const [x, y, z] = b.at(LIMB[s].calf);
+      if (hug) b.arm(s, [o * .075 * k, y - (.045 + s * .065) * k, z - .17 * k], [o, -.2, 0], [-o, -.05, .1], [0, 0, 1], .16);
+      else if (brace) b.arm(s, [o * .28 * k, .065 * k, .21 * k], [o, 0, 1], [o * .7, -.08, .7], [0, -1, 0]);
+      else b.arm(s, [x - o * .04 * k, y + .12 * k, z + .075 * k], [o, -.55, .4], [-o * .45, -.15, -.9], [0, -1, 0], .16);
+    }
+  } };
+}
+function stretch(flat: boolean): Clip {
+  return { n: 8, secs: flat ? 9.6 : 7.9, make(b, t, m) {
+    const { k } = m;
+    settle(b, k, t, flat ? 86 : 43, flat ? .145 : .134);
+    if (flat) { b.bow(NECK, 7); b.tip(HEAD, 9 + 5 * Math.sin(t * TURN)); }
+    else { b.bow(NECK, 22); b.bow(HEAD, 10); glance(b, t); }
+    for (const s of [0, 1]) {
+      const o = out(s), l = LIMB[s], reach = len(sub(b.at(l.thigh), b.at(l.calf))) + len(sub(b.at(l.calf), b.at(l.foot)));
+      b.leg(s, [o * (.14 + .045 * s) * k, .104, -reach + (s ? .025 : .009)], 12 + s * 12, -58, [o * .2, 1, 0]);
+      if (flat) b.arm(s, [o * .33 * k, .061, .015], [o, -.25, 0], [o * .2, 0, -1], [0, -1, 0]);
+      else b.arm(s, [o * .285 * k, .068, .44 * k], [o, 0, 1], [o * .7, -.08, .7], [0, -1, 0]);
+    }
+  } };
+}
 /** Both hands on something at this height, before the body. */
 const hold = (b: Body, k: number, x: number, y: number, z: number, palm: V = [0, -1, 0.1], close = 0.5) => { for (const s of [0, 1]) b.arm(s, [out(s) * x * k, y * k, z * k], [out(s) * 0.6, -1, 0.35], [-out(s) * 0.2, -0.1, -1], [palm[0] * out(s), palm[1], palm[2]], close); };
 
@@ -204,6 +273,10 @@ folded: { n: 10, secs: 4.4, make: (_, t, m) => { const b = lean(m, t, 0), { k } 
     b.arm(1, blend(rest(1), [h[0]+.075*k,h[1]+.005*k,h[2]-.185*k], up), [.85,-.8,.4], [-.5,.05+.4*up,-.85+.2*up], [-1,0,.1+.6*up], .42);
   } },
   sitTalk: { n: 40, secs: 6.2, make: (_, t, m) => talk(seat(m, 4, 0.4, 0.13), t, m.k, 0.02) },
+  crossLegged: folded('rest'), lawnTalk: folded('talk'), lawnPhone: folded('phone'), lawnCup: folded('cup'),
+  kneesUp: knees('grass'), step: knees('step'), ledge: knees('ledge'), leanBack: stretch(false), lieBack: stretch(true),
+  stepTalk: knees('step', 'talk'), stepBrace: knees('step', 'brace'),
+  ledgeTalk: knees('ledge', 'talk'), ledgeBrace: knees('ledge', 'brace'),
   ride: { n: 16, secs: 0, make: (_, t, m) => void ride(m, t) },
   /** A rider who rolls or waits with the pedals level. */ roll: { n: 1, secs: 1, make: (_, _t, m) => void ride(m, 0.25, 0.5) },
   /** Stands over the bike, one foot on the ground and one on the pedal in front. */

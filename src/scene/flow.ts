@@ -1,8 +1,10 @@
 import type * as THREE from 'three';
+import { movingContact, type Probe, SHOULDER } from '../shared/cars';
 import { clamp } from '../shared/geo';
 import type { Road } from '../shared/types';
 import { type Link, network, type Piece, spot, type Twin } from './carriageways';
 import { flows } from './rush';
+import { tyres } from './stance';
 
 // Who drives on a freeway, and where. Unlike the cars in town (traffic.ts) these know their lane and only look at whoever is next in it, so hundreds
 // cost less than a few dozen there. Nothing here draws: see stream.ts.
@@ -24,10 +26,15 @@ export class Car {
   kind = 0; seed = 0; colour!: THREE.Color; x = 0; y = NaN; z = 0; yaw = 0; pitch = 0; roll = 0; rolled = 0; brake = 0; driver = -1; taxi = 0; dip = 0; lean = 0; steer = 0; blink = 0; readonly who: object = this;
 }
 
+export function freewayContact(c: Car, p: Probe, r: number, y: number) {
+  if (Math.abs(c.y - y) > (c.model ? 4 : 2) || (p.x - c.x) ** 2 + (p.z - c.z) ** 2 > (c.long / 2 + 3) ** 2) return;
+  return movingContact(p, r, c.x, c.z, c.yaw, c.long / 2, c.wide, c.model === 1 ? 'lorry' : c.model === 2 ? 'bus' : c.model ? 'other' : c.kind, y - c.y);
+}
+
 export interface Other { x: number; y: number; z: number; yaw: number; v: number; long: number; wide: number }
 /** What the stream has to know about the world at this moment. */
 export interface Scene {
-  x: number; y: number; z: number; yaw: number; v: number; /** Traffic keeps to the left. */ left: boolean;
+  x: number; y: number; z: number; yaw: number; v: number; lean?: number; /** Traffic keeps to the left. */ left: boolean;
   /** Up to where there are cars at all, and how many there may be. */ reach: number; most: number;
   /** Whether somebody could see a car appear there. */ seen(x: number, y: number, z: number): boolean;
   /** How fast traffic flows at a place, in m/s, and how many share the road: 1 by day. */ flow(x: number, z: number): number; busy: number;
@@ -48,20 +55,13 @@ export class Flow {
   /** Learns the roads around. Whoever drives on one that has been replaced goes on on the new one. */
   learn(roads: Road[], left = false) {
     const mine = roads.filter(flows); if (mine.length === this.known.size && mine.every((r) => this.known.has(r))) return;
-    this.pieces = network(mine, left); this.wait = 0; this.beside = []; this.riders = [];
+    this.pieces = network(mine, left, roads.filter((r) => r.rank > 0 && !flows(r))); this.wait = 0; this.beside = []; this.riders = [];
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i], on = this.find(c.x, c.y, c.z, Math.sin(c.yaw), -Math.cos(c.yaw), 3); if (!on) { this.drop(c, i); continue; }
       this.settle(c, on.p, on.s, on.off); this.enlist(c);
     }
     for (const p of this.pieces) p.fresh = p.roads.filter((r) => !this.known.has(r));
     this.known = new Set(mine);
-    // Which of them end in town: where a street is close by and just as high. A ramp with one lane does so even if the street is farther away; a large road goes into a tunnel.
-    for (const p of this.pieces) { p.starts = p.n < 2 && !p.prev.length; p.stops = p.n < 2 && !p.next.length; }
-    const ends = this.pieces.filter((p) => p.n === 2 && p.mph < 45).flatMap((p) => [0, p.x.length - 1].filter((k) => !(k ? p.next : p.prev).length).map((k) => ({ p, k, x: p.x[k], y: p.y[k], z: p.z[k] })));
-    for (const r of roads) if (r.rank > 0 && !flows(r)) for (let i = 3, { pts } = r; i < pts.length; i += 3) for (const e of ends) {
-      const x = pts[i - 3], y = pts[i - 2], z = pts[i - 1], u = e.x - x, v = e.z - z; if (Math.abs(u) + Math.abs(v) > 300) continue;
-      const dx = pts[i] - x, dz = pts[i + 2] - z, t = clamp((u * dx + v * dz) / (dx * dx + dz * dz || 1), 0, 1); if (Math.hypot(u - dx * t, v - dz * t) < 22 && Math.abs(y + (pts[i + 1] - y) * t - e.y) < 3) { if (e.k) e.p.stops = true; else e.p.starts = true; }
-    }
   }
   /** The piece that lies at a place and runs that way. */
   find(x: number, y: number, z: number, dx: number, dz: number, reach: number): { p: Piece; s: number; off: number } | null {
@@ -90,7 +90,10 @@ export class Flow {
   /** Somebody comes up a ramp from town. */
   enter(x: number, y: number, z: number, dx: number, dz: number, v: number): Car | null {
     const on = this.find(x, y, z, dx, dz, 3); if (!on) return null;
-    return this.add(on.p, clamp(Math.round((on.off - on.p.off(0, on.s)) / on.p.wide), 0, on.p.n - 1), on.s, v, true, on.off);
+    const c = this.add(on.p, clamp(Math.round((on.off - on.p.off(0, on.s)) / on.p.wide), 0, on.p.n - 1), on.s, v, true, on.off);
+    // The first step on the ramp must be able to stop at the last position in town.
+    if (c) Object.assign(c, { x, y, z, yaw: Math.atan2(dx, -dz) });
+    return c;
   }
 
   /** How fast somebody would like to go: the lanes farther from the exits are faster. */
@@ -103,11 +106,13 @@ export class Flow {
     const { next, len } = c.p; c.to = next[0] ?? null; if (next.length < 2) return;
     let all = 0, best = -1; const left = len - c.s, open = (l: Link) => this.open(c, l);
     const w = next.map(({ map }, k) => { let d = 9; map.forEach((m, i) => { if (m >= 0) d = Math.min(d, Math.abs(i - c.lane)); }); return !open(next[k]) || (d && left < d * 220) ? 0 : (k ? (c.heavy ? 0.06 : 0.3) : 1) / (d ? 4 * d * d : 1); });
-    for (const v of w) all += v; if (!all) { const mine = (l: Link) => l.map[c.lane] >= 0; c.to = next.find((l) => open(l) && mine(l)) ?? (left > 150 ? next.find(open) : null) ?? next.find(mine) ?? next[0]; return; }
+    for (const v of w) all += v; if (!all) { const mine = (l: Link) => l.map[c.lane] >= 0; c.to = next.find((l) => open(l) && mine(l)) ?? (left > 150 || c.model ? next.find(open) : null) ?? next.find(mine) ?? next[0]; return; }
     let v = this.random() * all; w.forEach((u, k) => { if (best < 0 && u && (v -= u) <= 0) best = k; }); if (best >= 0) c.to = next[best];
   }
 
-  private open(c: Car, { to }: Link) { return !to.shut && !(c.heavy && to.low); }
+  // A lorry cannot be handed over to town traffic. Avoid the whole slip
+  // road at the fork, while there is still another way to go.
+  private open(c: Car, { to }: Link) { return !to.shut && !(c.heavy && to.low) && !(c.model && (to.stops || to.tall.every(Number.isFinite))); }
 
   private gap = 0; private lead = 0; /** How much of a gap one keeps on purpose to be able to steer out: behind the rider, and where a lane ends. */ private spare = 0; private soft = 0; private softLead = 0; /** How hard to brake for those who come in from beside, in m/s2. */ private yields = 9;
   /** Looks for whoever is next in a lane, across the ends of pieces too. from: how far the place is from the beginning of the piece. Sets gap (from middle to middle, less both halves) and lead (how fast that one goes); soft and softLead: the same for somebody whom one lets in. */
@@ -128,7 +133,8 @@ export class Flow {
       base += p.len; if (p.over[l]) this.take(base - p.over[l] - half, 0, berth(c));
       for (const t of p.merges[l]) if (base + t.mine < t.upto + ZIP) this.zip(c, base + t.mine, half, t);
       if (found) return;
-      if (!to) { if (p.stops) this.take(base - half - 2, 0); return; }
+      // Wait short of the crossing if town traffic has no room to take over yet.
+      if (!to) { if (p.stops) this.take(base - half - Math.min(12, p.len / 3), 0); return; }
       const m = to.map[l]; if (m < 0) { this.take(base - half, 0, berth(c)); return; }
       l = m; w = w < 0 ? -1 : to.map[w]; p = to.to; to = p.next[0];
     }
@@ -248,10 +254,25 @@ export class Flow {
     for (const p of this.pieces) for (let i = 0; i < p.cars.length; i++) {
       const c = p.cars[i], close = Math.abs(c.x - scene.x) + Math.abs(c.z - scene.z) < 260; if (close || (this.tick + i) % 4 === 0) this.drive(c, i, close ? dt : dt * 4, scene);
     }
-    for (const p of this.pieces) for (let i = p.cars.length - 1; i >= 0; i--) { const c = p.cars[i]; if (!c || c.tick === this.tick) continue; c.tick = this.tick; if (!this.move(c, dt)) this.drop(c); }
+    for (const p of this.pieces) for (let i = p.cars.length - 1; i >= 0; i--) {
+      const c = p.cars[i]; if (!c || c.tick === this.tick) continue; c.tick = this.tick;
+      const close = (c.x - scene.x) ** 2 + (c.z - scene.z) ** 2 < (c.long / 2 + 3 + c.v * dt) ** 2;
+      const saved = close && Number.isFinite(c.y) ? { ...c } : null;
+      if (!this.move(c, dt)) { this.drop(c); continue; }
+      this.put(c, dt, scene, floor);
+      if (saved) {
+        const hit = freewayContact(c, { x: scene.x, z: scene.z, bike: scene }, SHOULDER, scene.y);
+        if (hit && hit.depth > 1e-7) {
+          const changed = c.p !== p;
+          if (changed) c.p.cars.splice(c.p.cars.indexOf(c), 1);
+          Object.assign(c, saved, { v: 0, slide: 0, brake: 1 });
+          if (changed) this.enlist(c);
+        }
+      }
+    }
     for (const { cars } of this.pieces) for (let i = 1; i < cars.length; i++) { const c = cars[i]; let j = i; while (j && cars[j - 1].s > c.s) { cars[j] = cars[j - 1]; j--; } cars[j] = c; }
     for (let i = this.cars.length - 1; i >= 0; i--) {
-      const c = this.cars[i], left = c.p.len - c.s; this.put(c, dt, scene, floor);
+      const c = this.cars[i], left = c.p.len - c.s;
       if (Math.hypot(c.x - scene.x, c.z - scene.z) > this.reach + 25 || (c.p.stops && !c.to && left < 55 && (scene.leave(c) || (left < 20 && !scene.seen(c.x, c.y, c.z))))) this.drop(c, i);
     }
   }
@@ -270,7 +291,19 @@ export class Flow {
     // Far away the height of the road every few metres will do. Beyond its ends, in the mouth of a tunnel, nobody asks how high the hill is.
     const k = clamp(s / p.step, 0, p.x.length - 1), i = Math.min(p.x.length - 2, Math.floor(k)), high = (j: number) => this.high(p, j, floor);
     let y0 = high(i), y1 = high(i + 1), run = p.step; const flat = y0 + (y1 - y0) * (k - i); let y = flat;
-    if (near && s > 3 && s < p.len - 3) { const b = c.long * 0.29, sx = Math.sin(c.yaw) * b, sz = -Math.cos(c.yaw) * b, was = Number.isNaN(c.y) ? flat : c.y; y0 = floor(c.x - sx, was + 0.8, c.z - sz); y1 = floor(c.x + sx, was + 0.8, c.z + sz); if (Math.abs(y0 - flat) > 1.5) y0 = flat; if (Math.abs(y1 - flat) > 1.5) y1 = flat; y = (y0 + y1) / 2; run = b * 2; }
+    let roll = 0;
+    if (near && s > 3 && s < p.len - 3) {
+      const [front, rear, w] = c.model ? [c.long * .29, c.long * .29, c.wide * .42] : tyres[c.kind];
+      const dx = Math.sin(c.yaw), dz = -Math.cos(c.yaw), was = Number.isNaN(c.y) ? flat : c.y;
+      const at = (u: number, v: number) => {
+        const h = floor(c.x + dx * u - dz * v, was + .8, c.z + dz * u + dx * v);
+        return Math.abs(h - flat) > 1.5 ? flat : h;
+      };
+      const a = at(-rear, -w), r = at(-rear, w), f = at(front, -w), d = at(front, w);
+      y0 = (a + r) / 2; y1 = (f + d) / 2; run = front + rear; y = (front * y0 + rear * y1) / run;
+      roll = Math.atan2(r + d - a - f, 4 * w);
+    }
+    c.roll += (clamp(roll, -.3, .3) - c.roll) * Math.min(1, dt * 6);
     c.y = Math.abs(c.y - y) < 4 ? c.y + clamp(y - c.y, -6 * dt, 6 * dt) : y; const pitch = Math.atan2(clamp(y1 - y0, -run / 2, run / 2), run); c.pitch = fresh ? pitch : c.pitch + (pitch - c.pitch) * Math.min(1, dt * 8);
     c.brake = clamp(c.brake + (c.a < -0.7 || c.v < 0.1 ? 7 : -5) * dt, 0, 1); c.dip += (clamp(-c.a * 0.008, -0.02, 0.05) - c.dip) * Math.min(1, dt * 5); c.lean += (clamp(-spin * c.v * c.v * 0.009, -0.04, 0.04) - c.lean) * Math.min(1, dt * 5);
     c.blink = c.ask >= 0 ? Math.sign(c.ask - c.lane) : c.was >= 0 ? Math.sign(c.lane - c.was) : c.to && p.next[0] !== c.to && p.len - s < 110 && c.to.map[c.lane] >= 0 ? Math.sign(c.lane * 2 + 1 - p.n) : 0;
@@ -294,14 +327,15 @@ export class Flow {
     const R = this.reach, room = () => this.cars.length < scene.most * 1.15;
     for (const p of this.near) {
       const m = p.x.length - 1, out = (k: number) => Math.hypot(p.x[k] - scene.x, p.z[k] - scene.z) > R; let i = 0, j = m; while (i <= m && out(i)) i++; while (j > i && out(j)) j--; if (i > m) continue;
-      const start = p.fresh.length > 0, fresh = p.fresh.length === p.roads.length ? null : p.fresh.map(boxOf), source = !i && !p.prev.length, mouth = source && !p.starts, a = mouth ? -10 : i * p.step, b = j * p.step; if (p.shut || (!i && !source && !start && j === m)) continue; if (room()) p.fresh = [];
+      // Keep new cars off the crossing itself.
+      const start = p.fresh.length > 0, fresh = p.fresh.length === p.roads.length ? null : p.fresh.map(boxOf), source = !i && !p.prev.length, mouth = source && !p.starts, a = mouth ? -10 : Math.max(p.starts ? 20 : 0, i * p.step), b = Math.min(j * p.step, p.len - (p.stops ? 20 : 0)); if (b <= a || p.shut || (!i && !source && !start && j === m)) continue; if (room()) p.fresh = [];
       for (let l = 0; l < p.n && room(); l++) {
         // The one farthest behind, and the one farthest ahead.
         let back = Infinity, front = -Infinity, first = 0, last = 0; for (const c of p.cars) if ((c.lane === l || c.was === l) && c.s > a - 40 && c.s < b + 40) { if (c.s < back) { back = c.s; first = c.seed; } if (c.s > front) { front = c.s; last = c.seed; } }
         const lone = p.kinds[l] === 'p' ? 1.7 : p.n < 2 ? 3.2 : p.n < 3 ? 2 : 1;
         // How much room it leaves belongs to each car. Were it thrown anew each time, the shortest throw would win.
         const some = (seed: number) => (5 + (this.pace(p, scene, a) * (1.7 + 3.4 * ((seed * 91.7) % 1) ** 2)) / scene.busy) * lone;
-        const put = (s: number): Car | null => { p.at(s, p.off(l, s), W); const d = Math.hypot(W.x - scene.x, W.z - scene.z); return ((start && (!fresh || fresh.some((b) => W.x > b[0] && W.z > b[1] && W.x < b[2] && W.z < b[3]))) || d > R - 70 || (mouth && s < 0) || (d > 60 && !scene.seen(W.x, W.y, W.z))) ? this.add(p, l, s, this.pace(p, scene, s) * 0.96, false) : null; };
+        const put = (s: number): Car | null => { p.at(s, p.off(l, s), W); const d = Math.hypot(W.x - scene.x, W.z - scene.z); return d > 13 && ((start && (!fresh || fresh.some((b) => W.x > b[0] && W.z > b[1] && W.x < b[2] && W.z < b[3]))) || d > R - 70 || (mouth && s < 0) || (d > 60 && !scene.seen(W.x, W.y, W.z))) ? this.add(p, l, s, this.pace(p, scene, s) * 0.96, false) : null; };
         if (start) { for (let s = b - this.random() * 40; s >= a && room(); s -= some(this.random())) put(s); continue; }
         if (back === Infinity) { if (i || source) { this.ahead(null, p, l, a, 0, 2.3); if (this.gap > Math.min(LOOK - 5, some(0.005))) put(a + (mouth ? 0 : this.random() * 5)); } continue; }
         if (i || source) for (let go = 0, s = back - some(first); s > a && go < 9 && room(); go++) { const c = put(mouth ? a : s); if (!c) break; s -= some(c.seed); }

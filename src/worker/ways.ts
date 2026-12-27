@@ -1,6 +1,7 @@
 import type { VectorTile } from '@mapbox/vector-tile';
 import { mercX, mercY, smooth, TILES } from '../shared/geo';
 import type { Lay } from './highways';
+import { inRing } from './rings';
 
 export const EXT = 4096;
 export const RAIL = 8;
@@ -20,7 +21,7 @@ export interface Way {
   /** Not a bridge itself: the way up to one, between walls. */ bank?: boolean;
   /** A crossing between the two service drives of a freeway. */ frontage?: boolean;
   /** A separate trail bridge, as distinct from a pavement beside a street. */ footbridge?: boolean;
-  /** A short path under a bridge. */ tunnel?: boolean;
+  /** A short path or street under a bridge. */ tunnel?: boolean;
   /** A lower footway with no indication of shared use. */ onFoot?: boolean;
   /** Leads onto a freeway or off it. */ ramp?: boolean;
   /** What lies side by side on a freeway: see highways.ts. */ lay?: Lay;
@@ -33,7 +34,27 @@ const KINDS: Record<string, [number, number, number]> = {
   rail: [RAIL, 1.5, 1.5], transit: [RAIL, 1.5, 1.5],
 };
 
-export function waysOf(tile: VectorTile, tx: number, ty: number, bridges: boolean, metres = 0, /** Only freeways and their ramps. */ high = false, tunnels?: Way[]): Way[] {
+/** Outlines in whole-map units, and metres per unit even where trail tunnels are skipped. */
+export interface Passages { rings: number[][]; unit: number }
+function distance(x: number, y: number, ax: number, ay: number, bx: number, by: number) {
+  const dx = bx - ax, dy = by - ay, t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(ax + dx * t - x, ay + dy * t - y);
+}
+function covered(p: number[], tx: number, ty: number, { rings, unit }: Passages) {
+  return rings.some(r => {
+    for (let i = 0; i < p.length; i += 2) {
+      const x = p[i] + tx * EXT, y = p[i + 1] + ty * EXT;
+      if (inRing(r, x, y)) continue;
+      // A portal can be a few metres beyond the wall. The rest must stay inside it.
+      let gap = Infinity;
+      for (let j = 0, k = r.length - 2; j < r.length; k = j, j += 2) gap = Math.min(gap, distance(x, y, r[k], r[k + 1], r[j], r[j + 1]));
+      if (gap * unit > (i === 0 || i === p.length - 2 ? 3 : 0)) return false;
+    }
+    return true;
+  });
+}
+
+export function waysOf(tile: VectorTile, tx: number, ty: number, bridges: boolean, metres = 0, /** Only freeways and their ramps. */ high = false, tunnels?: Way[], under?: Passages): Way[] {
   const layer = tile.layers.transportation, out: Way[] = [];
   if (!layer) return out;
   const k = EXT / layer.extent;
@@ -43,8 +64,11 @@ export function waysOf(tile: VectorTile, tx: number, ty: number, bridges: boolea
     const tunnel = q.brunnel === 'tunnel';
     if (high && !(kind?.[0] > 5 && kind[0] < RAIL)) continue;
     if (f.type !== 2 || !kind || (q.brunnel === 'bridge') !== bridges) continue;
-    const street = tunnel && tunnels && kind[0] >= 2 && kind[0] <= 5 && q.layer === -1 && !q.oneway;
-    if (tunnel && !street && (!metres || q.class !== 'path')) continue;
+    // The plaza builder collects two-way tunnels. The bridge planner also
+    // needs each carriageway of a divided street under a railway.
+    const street = tunnel && kind[0] >= 2 && kind[0] <= 5 && (tunnels ? q.layer === -1 && !q.oneway : metres && !q.ramp && Number(q.layer ?? -1) === -1);
+    const passage = tunnel && under && q.layer === -1 && ['primary', 'secondary', 'tertiary', 'minor', 'service'].includes(String(q.class));
+    if (tunnel && !street && !passage && (!metres || q.class !== 'path')) continue;
     // The map also calls it an underground where it runs above the street, as in Chicago or Berlin.
     if (sub === 'corridor' || sub === 'platform' || (sub === 'subway' && !bridges) || sub === 'funicular') continue;
     const one = Number(q.oneway ?? 0), ramp = Number(q.ramp ?? 0) === 1, service = q.service ?? sub;
@@ -59,19 +83,22 @@ export function waysOf(tile: VectorTile, tx: number, ty: number, bridges: boolea
       if (p.length < 4) continue;
       // Short river-trail underpasses already have the road or railway
       // above them on a deck. Reserve the ground underneath for the trail.
-      if (tunnel && !street) {
+      const open = passage && covered(p, tx, ty, under);
+      if (passage && !open && !street) continue;
+      if (tunnel && !open && !(street && tunnels)) {
         if (sub === 'steps' || q.indoor === 'yes' || q.indoor === 1 || q.access === 'private') continue;
         let length = 0;
         for (let j = 2; j < p.length; j += 2) length += Math.hypot(p[j] - p[j - 2], p[j + 1] - p[j - 1]);
-        if (length * metres > 45) continue;
+        if (length * metres > (street ? 120 : 45)) continue;
       }
       if (one < 0) for (let a = 0, b = p.length - 2; a < b; a += 2, b -= 2) {
         [p[a], p[b]] = [p[b], p[a]];
         [p[a + 1], p[b + 1]] = [p[b + 1], p[a + 1]];
       }
-      const way: Way = { p, rank: kind[0], half, oneway: one ? 1 : 0, bridge: bridges, dirt: q.class === 'track' || (q.class === 'path' && q.surface === 'unpaved'), tram: sub === 'tram', steps: sub === 'steps', trail, layer: Number(q.layer ?? +bridges), metro: q.class === 'transit' && sub !== 'tram' ? sub || 'transit' : undefined, ramp };
+      const way: Way = { p, rank: kind[0], half, oneway: one ? 1 : 0, bridge: bridges, dirt: q.class === 'track' || (q.class === 'path' && q.surface === 'unpaved'), tram: sub === 'tram', steps: sub === 'steps', trail, layer: Number(q.layer ?? (street ? -1 : +bridges)), metro: q.class === 'transit' && sub !== 'tram' ? sub || 'transit' : undefined, ramp };
       if (q.class === 'service' && (service === 'driveway' || service === 'parking_aisle')) way.service = service;
       if (way.service === 'parking_aisle' && q.surface === 'paved') way.pavedAisle = true;
+      if (open) { delete way.layer; out.push(way); continue; }
       if (!bridges && !tunnel && !way.layer && !way.rank && !way.dirt && !way.steps && (trail || q.bicycle === 'yes' || q.bicycle === 'designated')) {
         if (trail || sub === 'path') way.bikes = 'path';
         else if (sub === 'footway' && (q.foot === 'yes' || q.foot === 'designated')) way.bikes = 'footway';
@@ -82,7 +109,7 @@ export function waysOf(tile: VectorTile, tx: number, ty: number, bridges: boolea
         else if (!lit && paved) way.pathLight = 'paved';
       }
       if (sub === 'footway' && (tunnel || (way.layer ?? 0) < 0) && q.bicycle !== 'yes' && q.bicycle !== 'designated') way.onFoot = true;
-      if (!bridges) { if (tunnel) way.tunnel = true; (street ? tunnels : out).push(way); continue; }
+      if (!bridges) { if (tunnel) way.tunnel = true; (street && tunnels ? tunnels : out).push(way); continue; }
       // Paving alone can be a promenade on a pier. Look for a raised
       // crossing or explicit shared use before reshaping the banks.
       if (!way.rank && sub === 'path' && !way.dirt && ((q.surface === 'paved' && Number(q.layer) > 0) || q.bicycle === 'yes' || trail)) way.footbridge = true;
@@ -101,9 +128,10 @@ export function clipLine(p: number[], x0: number, y0: number, x1: number, y1: nu
   for (let i = 0; i + 3 < p.length; i += 2) {
     const ax = p[i], ay = p[i + 1], dx = p[i + 2] - ax, dy = p[i + 3] - ay;
     let t0 = 0, t1 = 1;
-    for (const [d, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) {
-      if (d === 0) { if (q < 0) t0 = 2; } else if (d < 0) t0 = Math.max(t0, q / d); else t1 = Math.min(t1, q / d);
-    }
+    if (ax < x0 || ax > x1 || ay < y0 || ay > y1 || p[i + 2] < x0 || p[i + 2] > x1 || p[i + 3] < y0 || p[i + 3] > y1)
+      for (const [d, q] of [[-dx, ax - x0], [dx, x1 - ax], [-dy, ay - y0], [dy, y1 - ay]]) {
+        if (d === 0) { if (q < 0) t0 = 2; } else if (d < 0) t0 = Math.max(t0, q / d); else t1 = Math.min(t1, q / d);
+      }
     if (t0 > t1) { if (run.length > 2) out.push(run); run = []; continue; }
     if (!run.length || t0 > 0) { if (run.length > 2) out.push(run); run = [ax + dx * t0, ay + dy * t0]; }
     if (t1 > t0) run.push(ax + dx * t1, ay + dy * t1);
@@ -156,7 +184,7 @@ export class BridgeNet {
   /** How far the ground at each end has to rise, and how it slopes up from there. */
   readonly rise: number[]; private climb: number[];
 
-  constructor(readonly ways: Way[], private unit: number, ground: (x: number, y: number) => number, open: (x: number, y: number) => boolean, above: (x: number, y: number) => number = () => 6, /** Whether a street ends at a point from which bridges lead away in these directions, and none goes on beside it. */ begins: (x: number, y: number, ways: [number, number][]) => boolean = () => false) {
+  constructor(readonly ways: Way[], private unit: number, ground: (x: number, y: number) => number, open: (x: number, y: number, end?: Way) => boolean, above: (x: number, y: number) => number = () => 6, /** Whether a street ends at a point from which bridges lead away in these directions, and none goes on beside it. */ begins: (x: number, y: number, ways: [number, number][]) => boolean = () => false) {
     const cum = ways.map((w) => lengths(w.p));
     const at = this.at = ways.map((w, i) => [
       { s: 0, node: this.node(w.p[0], w.p[1]) },
@@ -186,7 +214,7 @@ export class BridgeNet {
     const land = this.land = Array.from({ length: n }, (_, i) => ground(this.xy[i * 2], this.xy[i * 2 + 1]));
     const fixed = this.fixed = links.map((l, i) => {
       const x = this.xy[i * 2], y = this.xy[i * 2 + 1], dirs: [number, number][] = [];
-      if (open(x, y)) return false;
+      if (open(x, y, l.length === 1 ? ways[l[0].way] : undefined)) return false;
       if (l.length < 2) return true;
       // Two bridges can begin at the same end of a street.
       for (const { way } of l) {
@@ -390,8 +418,8 @@ export function touches(ways: Way[]): Set<number>[] {
   ways.forEach(({ p }, i) => { for (const e of [0, p.length - 2]) {
     const x = p[e], y = p[e + 1], near = pieces.at(x, y);
     for (let c = 0; c < near.length; c += 2) {
-      const j = near[c], k = near[c + 1], q = ways[j].p, dx = q[k + 2] - q[k], dy = q[k + 3] - q[k + 1], t = Math.min(1, Math.max(0, ((x - q[k]) * dx + (y - q[k + 1]) * dy) / (dx * dx + dy * dy || 1)));
-      if (j !== i && Math.hypot(q[k] + dx * t - x, q[k + 1] + dy * t - y) < JOIN) { out[i].add(j); out[j].add(i); }
+      const j = near[c], k = near[c + 1], q = ways[j].p;
+      if (j !== i && distance(x, y, q[k], q[k + 1], q[k + 2], q[k + 3]) < JOIN) { out[i].add(j); out[j].add(i); }
     }
   } });
   return out;

@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import type { World } from '../world';
 import { back, moving } from './film/marks';
-import { ROOM, world } from './materials';
+import { makeRoom, world } from './materials';
 import { Many } from './many';
 import { box, dye, join } from './models';
 import { hash } from '../shared/geo';
 
 // Only winter materials compile these passes. Normals are taken before the scanned surface bumps.
 const GROUND = /* glsl */ `
-  float powder = smoothstep(.42, .79, flat_ + (big - .5) * .18);
   float grain = vnoise(at * 5.7) * .3 + .7 * vnoise(at * .64);
   vec3 white = vec3(.76, .84, .98) * (.77 + .18 * big + .18 * grain);
   if (kind < .5) {
@@ -26,7 +25,11 @@ const GROUND = /* glsl */ `
     diffuseColor.rgb *= .69 + .23 * grain - .32 * fine * step(.79, vnoise(at * 53.));
     powder *= .72 * smoothstep(.52,.83,grain * .73 + big * .27);
   } else if (kind == 4. || kind == 15.) powder *= .07;
-  else if (kind == 10.) white *= .63 + .28 * grain;
+  else if (kind == 3. && sub == 3.) {
+    // Beyond individual trees the surveyed wood still casts broken shade.
+    float crown = smoothstep(.24, .76, mix(big, grain, .58));
+    white *= mix(vec3(1.), vec3(.19,.26,.30) + .45 * crown, smoothstep(140., 380., dist));
+  } else if (kind == 10.) white *= .63 + .28 * grain;
   else if (kind == 11.) powder = 0.;
   sShade = mix(sShade, 1., powder);
   slope = mix(slope, vec2(grain - .5, big - .5) * .19, powder);
@@ -76,17 +79,14 @@ const NEEDLES = /* glsl */ `
 `;
 
 /** Add a cap only to the parts that face the sky. The same seat or car can be dry in another city. */
-export function frost(m: THREE.Material, what: 'ground' | 'water' | 'woods' | 'car' | 'fir' | 'branch' | 'cap' = 'cap') {
+export function frost(m: THREE.Material, what: 'ground' | 'water' | 'woods' | 'car' | 'fir' | 'branch' | 'bark' | 'cap' = 'cap') {
+  if (what === 'fir' || what === 'branch' || what === 'bark') makeRoom(m, what === 'bark');
   const old = m.onBeforeCompile, key = m.customProgramCacheKey();
   m.customProgramCacheKey = () => key + '/snow/' + what;
   m.onBeforeCompile = function (s, renderer) {
     old.call(this, s, renderer);
     if (what === 'ground') s.fragmentShader = '#define SNOW\n' + s.fragmentShader;
     const at = what === 'water' ? '#include <opaque_fragment>' : '#include <alphamap_fragment>';
-    if (what === 'fir' || what === 'branch') {
-      s.uniforms.uClear = world.clear;
-      s.fragmentShader = 'uniform float uClear;\n' + s.fragmentShader.replace(at, ROOM + '\n' + at);
-    }
     const coat = what === 'ground' ? GROUND : what === 'water' ? ICE : what === 'woods' ? WOODS : what === 'fir' ? NEEDLES : `
       float snow_ = smoothstep(.35, .83, normalize(vNormal * mat3(viewMatrix)).y);
       ${what === 'car' ? `

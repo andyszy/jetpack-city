@@ -1,12 +1,27 @@
-import { VectorTile } from '@mapbox/vector-tile';
+import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { clamp, mix, smooth } from '../shared/geo';
+import { localOf } from '../shared/locals';
 import { decodePng, decodeWebp } from './png';
 import { middle, pull, unreadable, within } from './pull';
 import { areaOf, polygons } from './rings';
 
 export const PLANET = 'https://tiles.openfreemap.org/planet';
 const HEIGHTS = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium', LASER = 'https://tiles.mapterhorn.com';
+
+/** Keep the feature, but don't use an ownership note or access warning as its name. */
+const ownership = /^\s*(?:owned\s+by|property\s+of)\b/i;
+const warning = /^\s*do\s+not\b/i;
+const restricted = /^\s*private(?:\s+(?:property|beach|road|drive(?:way)?|access|parking|land|residence|trail))?\s*(?:$|[.!,:–—-])/i;
+export function mapTags(q: VectorTileFeature['properties']): VectorTileFeature['properties'] {
+  const name = q.name;
+  if (typeof name !== 'string') return q;
+  const prefix = ownership.exec(name);
+  if (!prefix && !warning.test(name) && !restricted.test(name)) return q;
+  // A shop can trade under a warning or an unfinished phrase. Never print an owner.
+  if (prefix && /[\p{L}\p{N}]/u.test(name.slice(prefix[0].length))) return { ...q, name: '' };
+  return localOf(String(q.class), String(q.subclass))?.shop ? q : { ...q, name: '' };
+}
 
 export function template(b: ArrayBuffer | null): string {
   if (!b) throw new Error('No map');
@@ -171,7 +186,7 @@ export class Elevation {
           if (!BARE.has(this.cc) && this.z > 11) this.rough.add(key);
         }
       }
-      if (out && this.map && bumps(out, 256, this.step) > 0.66) this.rough.add(key);
+      if (out && this.map && bumpy(out, 256, this.step)) this.rough.add(key);
       // The clean pieces on either side were made without these readings.
       if (this.gaps.delete(key)) this.clean.clear();
       this.kept.set(key, out);
@@ -342,14 +357,19 @@ function blur(src: Float32Array, w: number, r: number, times: number): Float32Ar
   return from;
 }
 
-/** How bumpy the level land in a piece of height data is, in metres: heights of the bare ground are smooth there, roofs and radar are not. 0 where hardly any land is level. */
-export function bumps(h: Float32Array, w: number, step: number): number {
-  const e = Math.max(1, Math.round(60 / step)), r = Math.max(1, Math.round(110 / step)), near = blur(h, w, e, 1), wide = blur(h, w, r, 2), out: number[] = [];
+/** On level land, heights of the bare ground are smooth. Roofs and radar are not. */
+function bumpy(h: Float32Array, w: number, step: number): boolean {
+  const e = Math.max(1, Math.round(60 / step)), r = Math.max(1, Math.round(110 / step)), near = blur(h, w, e, 1), wide = blur(h, w, r, 2);
+  let count = 0, high = 0;
   for (let j = r + e; j < w - r - e; j += 2) for (let i = r + e; i < w - r - e; i++) {
     const o = j * w + i, d = Math.abs(h[o] - near[o]);
-    if (h[o] > 0.6 && d > 0.02 && Math.hypot(wide[o + e] - wide[o - e], wide[o + e * w] - wide[o - e * w]) < 0.06 * e * step) out.push(d);
+    if (h[o] > 0.6 && d > 0.02 && Math.hypot(wide[o + e] - wide[o - e], wide[o + e * w] - wide[o - e * w]) < 0.06 * e * step) {
+      count++;
+      if (d > 0.66) high++;
+    }
   }
-  return out.length < 800 ? 0 : out.sort((a, b) => a - b)[out.length >> 1];
+  // The upper median exceeds 66 cm exactly when at least half the samples do.
+  return count >= 800 && high * 2 >= count;
 }
 
 /** Points of the height data along one side of a map tile, and how many of them beyond a piece have a say in it. */

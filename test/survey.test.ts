@@ -90,7 +90,7 @@ it('keeps photo trees while waiting, then clears just the guesses and posts unde
   expect(after.missing! & (SURVEY | LATE)).toBe(0);
 });
 
-it('keeps the same lamps, gardens and trunks when the tree survey comes late', async ({ onTestFinished }) => {
+it('keeps the same trees from another start and when the survey comes late', async ({ onTestFinished }) => {
   const origin = originAt(47.61, -122.33);
   const layer = (type: number, properties: object, p: number[][]) => ({ extent: SIZE, length: 1, feature: () => ({ type, properties, loadGeometry: () => [p.map(([x, y]) => ({ x, y }))] }) });
   const tile = { layers: {
@@ -106,6 +106,14 @@ it('keeps the same lamps, gardens and trunks when the tree survey comes late', a
   const site = ground(origin, tile, survey);
   onTestFinished(() => { vi.unstubAllGlobals(); });
   const early = await buildTile(site, 2624, 5721, 0);
+  const away = await buildTile({ ...site, origin: originAt(47.65, -122.36) }, 2624, 5721, 0);
+  expect(early.groves).toHaveLength(4);
+  expect(away.groves).toEqual(early.groves);
+  for (let i = 0; i < early.trees.length; i += 6) {
+    expect((away.trees[i] - away.x) / away.size).toBeCloseTo((early.trees[i] - early.x) / early.size, 6);
+    expect((away.trees[i + 2] - away.z) / away.size).toBeCloseTo((early.trees[i + 2] - early.z) / early.size, 6);
+    expect(away.trees.slice(i + 3, i + 6)).toEqual(early.trees.slice(i + 3, i + 6));
+  }
   slow = true;
   const late = await buildTile(site, 2624, 5721, 0, false, (job) => { finish = job; });
   slow = false;
@@ -114,7 +122,7 @@ it('keeps the same lamps, gardens and trunks when the tree survey comes late', a
   expect(early.trees).toHaveLength(12);
   expect(late.trees).toHaveLength(0);
   for (const key of ['lamps', 'solid', 'cars', 'signals', 'things'] as const) expect(late[key]).toEqual(early[key]);
-  for (const key of ['trees', 'forms'] as const) expect(grown![key]).toEqual(early[key]);
+  for (const key of ['trees', 'forms', 'groves'] as const) expect(grown![key]).toEqual(early[key]);
   expect(grown!.relief.every((v, i) => v === early.relief![i])).toBe(true);
   for (const key of ['posts', 'yard'] as const) expect([...late[key], ...grown![key]]).toEqual([...early[key]]);
 });

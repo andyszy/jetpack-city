@@ -5,7 +5,7 @@ import { phone } from './machine';
 /** button: what does it in the bar, null for a hint that only tells something. at: seconds of riding before it comes. */
 interface Tip { id: string; button: string | null; key: string; before: string; after: string; touch: string; at: number; stay: number; loud?: boolean }
 
-const BIKE: Tip = { id: 'steer', button: null, key: '', before: '', after: '', touch: 'Hold to pedal, slide to steer', at: 0.6, stay: 20, loud: true };
+const BIKE: Tip = { id: 'steer', button: null, key: '', before: '', after: '', touch: 'Hold to ride, slide to steer', at: 0.6, stay: 20, loud: true };
 const CARVE = "You're on skis. Lean left and right to carve.";
 const SKI: Tip = { ...BIKE, id: 'ski', before: CARVE, touch: CARVE, stay: 4, loud: false };
 const FLY: Tip = { ...BIKE, id: 'flyforward', touch: 'Hold to fly forward, slide to steer', at: 1.5 };

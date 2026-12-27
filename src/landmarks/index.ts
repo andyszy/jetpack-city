@@ -20,6 +20,8 @@ import { districts } from './districts';
  */
 export interface Landmark {
   name: string; lat: number; lon: number;
+  /** A verified alternate spelling on the map, only within this footprint. */
+  alias?: string;
   /** One sees it from all over town, so a phone has it from the start too. */
   high?: boolean;
   /** The centre is only a loading pin. Moving groups find their own ground, even when the centre tile is missing. */
@@ -28,6 +30,8 @@ export interface Landmark {
   clear?: number;
   /** Small clearings in the model's own frame, for scattered buildings. */
   spots?: [number, number, number][];
+  /** Local outlines where streets mapped as tunnels run at ground level under the model. */
+  under?: [number, number][][];
   /** The outer wall and the half sizes of the level ground inside, separate from the gates. */
   stadium?: { outline: [number, number][]; floor: [number, number]; purple?: boolean };
   /** Space and light around the entrance, in local metres like the body. */
@@ -40,7 +44,7 @@ export interface Landmark {
   floor?(): Floor;
   /** Column centres along the monorail this model replaces, in local metres. */
   rail?: [number, number][];
-  /** The model comes only when the rider is this near (metres), and rests when he is far away again. What the streets have to know before it is there stands beside this: clear, spots, stadium, body. */
+  /** The model comes only when the rider is this near (metres), and rests when he is far away again. What the streets have to know before it is there stands beside this: clear, spots, under, stadium, body. */
   late?: { near: number; load(): Promise<Landmark> };
   /** Only for the files in places/: from how many metres on it is fetched and built, if not from 1500. Say more for what is seen from far away, about forty times its height. */
   near?: number;
@@ -68,6 +72,7 @@ export const FILES: File[] = [
   { at: [[41.4, 2.18], [40.42, -3.69], [38.7, -9.17]], load: () => import('./spain') },
   { at: [[47.647291, -122.30462], [47.65289, -122.299814]], local: true, load: () => import('./regatta') },
   { at: [[-22.912157, -43.230187]], load: async () => ({ stadium: [(await import('./rio')).MARACANA] }) },
+  { at: [[37.5718, 126.988]], local: true, load: () => import('./seoul') },
   { at: [[48.86, 2.3], [51.5, -0.1], [35.66, 139.75], [37.82, -122.48]], load: () => import('./famous') },
   { at: [[51.5, -0.1], [-22.95, -43.21], [40.71, -74.0], [41.89, 12.49], [37.795, -122.4], [48.87, 2.34], [52.37, 4.93], [35.71, 139.81], [38.89, -77.04], [-33.86, 151.22]], load: () => import('./more') },
 ];
@@ -129,12 +134,19 @@ export async function landmarksNear(lat: number, lon: number, ms: number, waitin
   }));
   return placedIn(files, o).filter((m) => Math.hypot(m.x, m.z) < REACH);
 }
+function turned({ mark, x, z }: Placed, line: [number, number][]) {
+  const a = (mark.look ?? 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return line.flatMap(([u, v]) => [x + u * c - v * s, z + u * s + v * c]);
+}
+export function underOf(list: Placed[]): number[][] {
+  return list.flatMap(m => m.mark.under?.map(r => turned(m, r)) ?? []);
+}
 export function stadiumsOf(list: Placed[]) {
-  return list.flatMap(({ mark, x, z }) => {
+  return list.flatMap(m => {
+    const { mark, x, z } = m;
     if (!mark.stadium) return [];
-    const look = mark.look ?? 0, a = look * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
     const { outline, floor, purple } = mark.stadium;
-    return [{ x, z, look, floor, purple, outline: outline.flatMap(([u, v]) => [x + u * c - v * s, z + u * s + v * c]) }];
+    return [{ x, z, look: mark.look ?? 0, floor, purple, outline: turned(m, outline) }];
   });
 }
 export function clearingsOf(list: Placed[]): [number, number, number][] {
@@ -164,11 +176,7 @@ export function frontagesOf(list: Placed[]): Frontage[] {
   });
 }
 export function railsOf(list: Placed[]): number[][] {
-  return list.flatMap(({ mark, x, z }) => {
-    if (!mark.rail) return [];
-    const a = ((mark.look ?? 0) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
-    return [mark.rail.flatMap(([u, v]) => [x + u * c - v * s, z + u * s + v * c])];
-  });
+  return list.flatMap(m => m.mark.rail ? [turned(m, m.mark.rail)] : []);
 }
 /** The sides of all bodies as x0, z0, x1, z1, turned the way the models are. */
 export function bodiesOf(list: Placed[]): number[] {
@@ -200,6 +208,19 @@ function careful(mark: Landmark, given: Set<unknown>): Landmark {
       return inside;
     }),
   };
+}
+
+// Up to two inserted, omitted or mistyped letters. Preserve numbers (Pier 55 and Pier 56).
+function closeName(a: string, b: string, left = 2): boolean {
+  if (Math.abs(a.length - b.length) > left) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (i === a.length && i === b.length) return true;
+  if (!left) return false;
+  const x = /\p{L}/u.test(a[i] ?? ''), y = /\p{L}/u.test(b[i] ?? '');
+  return (x && y && closeName(a.slice(i+1), b.slice(i+1), left-1))
+    || (x && closeName(a.slice(i+1), b.slice(i), left-1))
+    || (y && closeName(a.slice(i), b.slice(i+1), left-1));
 }
 
 export class Landmarks {
@@ -268,6 +289,39 @@ export class Landmarks {
     return !m.rests;
   }
   find(name: string): Placed | undefined { return this.all.find((m) => m.mark.name === name); }
+  /** Prefer the model's spelling only for a label inside its own walls. */
+  spelling({ name, x, z }: { name: string; x: number; z: number }, check = false) {
+    for (const m of this.all) {
+      if (!check && m.mark.alias !== name) continue;
+      const { body, name: own, look = 0 } = m.mark;
+      if (!body || own === name || Math.abs(own.length - name.length) > 2) continue;
+      const dx = x - m.x, dz = z - m.z;
+      if (Math.abs(dx) > 300 || Math.abs(dz) > 300 || !closeName(own, name)) continue;
+      const a = look * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+      if (body.some(r => r.length > 2 && inRing(r.flat(), dx*c + dz*s, dz*c - dx*s))) return own;
+    }
+    return name;
+  }
+  /** A street label can see through its own building, but not the one in front.
+   * Use the flight grid when ready, without making the rider wait for it. */
+  hides(eye: THREE.Vector3, tag: { x: number; y: number; z: number; name: string }) {
+    const dir = new THREE.Vector3(tag.x, tag.y, tag.z).sub(eye), end = dir.length() - 1;
+    const ray = new THREE.Ray(eye, dir.normalize()), p = new THREE.Vector3();
+    for (const m of this.all) {
+      const box = m.reach, body = m.mark.body;
+      if (!m.o?.visible || !body?.length || !box || m.mark.name === tag.name || !ray.intersectBox(box, p)) continue;
+      const start = box.containsPoint(eye) ? 0 : eye.distanceTo(p);
+      if (start >= end) continue;
+      const a = (m.mark.look ?? 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), rings = body.map(r => r.flat());
+      const inside = (x: number, z: number) => rings.some(r => inRing(r, (x - m.x) * c + (z - m.z) * s, (z - m.z) * c - (x - m.x) * s));
+      if (inside(tag.x, tag.z)) continue;
+      for (let d = start + .5; d < end; d++) {
+        if (!box.containsPoint(ray.at(d, p))) break;
+        if (inside(p.x, p.z) && (!m.tops || m.tops.get(p.x, p.z) > p.y)) return true;
+      }
+    }
+    return false;
+  }
   /** Puts each model on the ground as soon as the ground there is known, and builds at most one that is still missing. */
   update(time: number, night: number, world: World, rider: { x: number; z: number }) {
     const land = (x: number, z: number) => world.tile(x, z) ? world.bed(x, z) : null;
@@ -284,7 +338,7 @@ export class Landmarks {
           m.mark.arrive?.(world, m.x, m.z);
           this.all.push({ ...m, added: true, o: null, placed: false });
         }
-        world.reserve(clearingsOf(more), bodiesOf(more), frontagesOf(more), floorsOf(more), railsOf(more), stadiumsOf(more));
+        world.reserve(clearingsOf(more), bodiesOf(more), frontagesOf(more), floorsOf(more), railsOf(more), stadiumsOf(more), underOf(more));
         world.start(railsOf(this.all), stadiumsOf(this.all));
         this.waiting.splice(this.waiting.indexOf(f), 1);
       }, (e) => failed(f, e));

@@ -2,10 +2,10 @@ import type { VectorTile } from '@mapbox/vector-tile';
 import { clamp, mix, smooth, TILES } from '../shared/geo';
 import { BASIN, LAKE, RIVER } from '../shared/region';
 import { areaOf, polygons } from './rings';
-import { Ground, LAWN, Mask, PLAIN, ROAD, STONE, Surf, WATER, WOOD, YARD } from './geom';
+import { gridHeight, Ground, LAWN, Mask, PLAIN, ROAD, STONE, Surf, WATER, WOOD, YARD } from './geom';
 import type { Elevation, Patch } from './sources';
 import type { Trim } from './trim';
-import { EXT, RAIL, waysOf } from './ways';
+import { EXT, Pieces, RAIL, waysOf, type Way } from './ways';
 
 // The shape of the ground. Measured heights are too coarse for a street: they tilt the pavements and let the quays slide into the water.
 // So a street is laid the way it is built, level from one side to the other and even along its length, and water lies flat below its walls.
@@ -53,6 +53,7 @@ class Far {
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const o = j * n + i;
       let v = d[o];
+      if (!v) continue;
       if (i) v = Math.min(v, d[o - 1] + 5);
       if (j) { v = Math.min(v, d[o - n] + 5); if (i) v = Math.min(v, d[o - n - 1] + 7); if (i < n - 1) v = Math.min(v, d[o - n + 1] + 7); }
       d[o] = v;
@@ -60,6 +61,7 @@ class Far {
     for (let j = n - 1; j >= 0; j--) for (let i = n - 1; i >= 0; i--) {
       const o = j * n + i;
       let v = d[o];
+      if (v <= 5) continue;
       if (i < n - 1) v = Math.min(v, d[o + 1] + 5);
       if (j < n - 1) { v = Math.min(v, d[o + n] + 5); if (i) v = Math.min(v, d[o + n - 1] + 7); if (i < n - 1) v = Math.min(v, d[o + n + 1] + 7); }
       d[o] = v;
@@ -134,12 +136,12 @@ export function terrainOf(around: (VectorTile | null)[], tx: number, ty: number,
   // How high the water stands. Close to the shore the data mixes land and water, so the level comes from where the water is open.
   const L = M + 6, v = n + 1 + L * 2, first = new Float32Array(toWater ? v * v : 0).fill(NaN), deep = new Float32Array(first.length), second = first.slice(), third = first.slice();
   const town_ = (i: number, j: number) => toTown!.at(i, j) < 46 && toSand!.at(i, j) > 34, basin_ = (i: number, j: number, d: number) => toBasin!.at(i, j) < d + 6, open_ = (i: number, j: number, d: number) => floor === 0 && toSea!.at(i, j) < d + 6;
-  const spread = (from: Float32Array, to: Float32Array, R: number, share: (o: number) => number) => {
+  const spread = (from: Float32Array, to: Float32Array, R: number, weights?: Float64Array) => {
     for (let j = R; j < v - R; j++) for (let i = R; i < v - R; i++) {
       const o = j * v + i;
       if (from[o] !== from[o]) continue;
       let sum = 0, all = 0;
-      for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const q = o + b * v + a; if (from[q] !== from[q]) continue; const g = share(q) / (1 + a * a + b * b); sum += from[q] * g; all += g; }
+      for (let b = -R; b <= R; b++) for (let a = -R; a <= R; a++) { const q = o + b * v + a; if (from[q] !== from[q]) continue; const g = (weights ? weights[q] : 1) / (1 + a * a + b * b); sum += from[q] * g; all += g; }
       to[o] = all ? sum / all : from[o];
     }
   };
@@ -162,7 +164,10 @@ export function terrainOf(around: (VectorTile | null)[], tx: number, ty: number,
         for (const q of all) first[q] = low;
       }
     }
-    spread(first, second, 4, (o) => deep[o] ** 3 + 1e-6);
+    // Up to 81 neighbouring readings use the same weight.
+    const weights = new Float64Array(deep.length);
+    for (let i = 0; i < deep.length; i++) weights[i] = deep[i] ** 3 + 1e-6;
+    spread(first, second, 4, weights);
     for (let j = 4; j < v - 4; j++) for (let i = 4; i < v - 4; i++) {
       const o = j * v + i, d = toWater.at(i - L, j - L);
       if (d > 48) continue;
@@ -172,7 +177,7 @@ export function terrainOf(around: (VectorTile | null)[], tx: number, ty: number,
       const by = patch.shore(X(i - 6), Y(j - 6), second[o]);
       second[o] = basin ? by - 0.3 : Math.min(second[o], by - 1.1);
     }
-    spread(second, third, 2, () => 1);
+    spread(second, third, 2);
   }
 
   // Two readings of the ground: one with its small shapes, one that is as even as a street.
@@ -210,9 +215,10 @@ export function terrainOf(around: (VectorTile | null)[], tx: number, ty: number,
       }
     }
   }
-  for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) {
+  for (let j = -M; j <= n + M; j++) for (let i = -M; i <= n + M; i++) {
     const o = (j + M) * w + i + M, c = j * (n + 1) + i;
     let v = all[o] > 0 ? mix(fine[o], sum[o] / all[o], most[o]) : fine[o];
+    if (i < 0 || j < 0 || i > n || j > n) { fine[o] = v; continue; }
     const l = tall[o];
     if (l === l) {
       const d = toWater!.at(i, j);
@@ -220,7 +226,7 @@ export function terrainOf(around: (VectorTile | null)[], tx: number, ty: number,
       v = Math.max(v, l + 0.3);
       if (!built[c]) v = d ? Math.min(v, l + 0.1 + d * Math.max(0.1, (v - l) / 24)) : l + 0.07;
     }
-    h[c] = v;
+    fine[o] = h[c] = v;
   }
   // Where a river runs into the sea or a lake, one colour turns into the other over some fifty metres.
   const kinds = [water.some((o) => o.sea), water.some((o) => o.muddy), water.some((o) => !o.sea && !o.muddy)], several = kinds.filter(Boolean).length > 1;
@@ -230,7 +236,11 @@ export function terrainOf(around: (VectorTile | null)[], tx: number, ty: number,
     const pale = built[j * (n + 1) + i] && toBasin!.at(i, j) < 6 ? 1 : 0, shallow = 0.85 * (1 - smooth(8, 75, toSand!.at(i, j))) + 0.15 * (1 - smooth(8, 75, toLand!.at(i, j))), of = (c: number) => Math.round(pale ? (BASIN >> c) & 255 : (s * mix((deep >> c) & 255, (sand >> c) & 255, shallow) + m * ((RIVER >> c) & 255) + l * ((LAKE >> c) & 255)) / all) << c;
     return [of(16) | of(8) | of(0), pale ? 4 : s / all > 0.5 ? 0 : 2];
   };
-  return { g: new Ground(n, size, h), level, built, wet: new Set(), hue };
+  // A house belongs to its centre tile. Keep the roads and heights
+  // just outside it so a wall on the other side gets the right grade.
+  const g = new Ground(n, size, h);
+  g.beyond = (x, z) => gridHeight(fine, w - 1, x / cell + M, z / cell + M);
+  return { g, level, built, wet: new Set(), hue };
 }
 
 /** Cuts the water out of the squares of land that it runs through, and leaves out those that are nothing but water. */
@@ -295,7 +305,7 @@ export function waterOf(t: Terrain, sea: [number, number], ice?: Mask): Surf {
   return out;
 }
 /** A strip along every shore, on which the water washes up and drains off. It is drawn like the water around it, only with foam. */
-export function washes(t: Terrain, water: Lake[], mask: Mask, sea: [number, number], out: Surf) {
+export function washes(t: Terrain, water: Lake[], mask: Mask, sea: [number, number], out: Surf, channel?: (x: number, z: number) => boolean) {
   const { g } = t, S = g.size, W = 6, wet = (x: number, z: number) => (mask.at(x, z) & WATER) !== 0;
   if (!t.level) return;
   for (const { rings, small } of water) if (!small) for (const r of rings) {
@@ -304,7 +314,7 @@ export function washes(t: Terrain, water: Lake[], mask: Mask, sea: [number, numb
     for (let i = 0; i < n; i++) {
       const o = i * 2, q = ((i + 1) % n) * 2, dx = r[q] - r[o], dz = r[q + 1] - r[o + 1], l = Math.hypot(dx, dz), mx = (r[o] + r[q]) / 2, mz = (r[o + 1] + r[q + 1]) / 2, ux = dz / l, uz = -dx / l;
       const a = l > 0.01 && mx >= 0 && mz >= 0 && mx < S && mz < S && wet(mx + ux * 1.4, mz + uz * 1.4), b = l > 0.01 && mx >= 0 && mz >= 0 && mx < S && mz < S && wet(mx - ux * 1.4, mz - uz * 1.4);
-      way.push(a === b ? null : a ? [ux, uz] : [-ux, -uz]);
+      way.push(a === b || channel?.(mx, mz) ? null : a ? [ux, uz] : [-ux, -uz]);
     }
     let along = 0, last: [number, number] | null = null;
     for (let i = 0; i < n; i++) {
@@ -329,16 +339,30 @@ export const levelAt = (t: Terrain, x: number, z: number) => {
 const isBuilt = (t: Terrain, x: number, z: number) => { const { n, cell } = t.g; return t.built[clamp(Math.round(z / cell), 0, n) * (n + 1) + clamp(Math.round(x / cell), 0, n)] === 1; };
 
 /** Walls along the water where there is a town, with a rim of stone and, beside streets, a railing. */
-export function quays(t: Terrain, water: Lake[], mask: Mask, walls: Surf, trim: Trim, near: boolean, old: boolean, banks: number[], over: (x: number, z: number, pad: number) => number, street: (x: number, z: number) => number) {
+export function quays(t: Terrain, water: Lake[], mask: Mask, walls: Surf, trim: Trim, near: boolean, old: boolean, banks: number[], over: (x: number, z: number, pad: number) => number, lines: Pick<Way, 'p' | 'rank'>[], channel?: (x: number, z: number) => boolean, ledges?: number[]) {
   const { g } = t, S = g.size, stone = old ? 0x9c9384 : 0x97948c, rim = old ? 0xb5ab99 : 0xaaa79f, wet = (x: number, z: number) => (mask.at(x, z) & WATER) !== 0;
   if (!t.level) return;
+  // Index the streets and paths only if there is a high quay that might need a railing.
+  let pieces: Pieces | undefined;
+  const byStreet = (x: number, z: number) => {
+    const reach = 14, c = (pieces ??= new Pieces(lines, reach, 64)).at(x, z);
+    for (let j = 0; j < c.length; j += 2) {
+      const l = lines[c[j]];
+      if (l.rank === RAIL) continue;
+      const p = l.p, i = c[j + 1], ax = p[i], az = p[i + 1], ex = p[i + 2] - ax, ez = p[i + 3] - az;
+      const t = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1), 0, 1);
+      if (Math.hypot(ax + ex * t - x, az + ez * t - z) < reach) return true;
+    }
+    return false;
+  };
   for (const { rings, small } of water) for (const r of rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
     const dx = r[i] - r[j], dz = r[i + 1] - r[j + 1], len = Math.hypot(dx, dz);
     if (len < 0.4) continue;
     const parts = Math.max(1, Math.ceil(len / 7)), ux = dx / len, uz = dz / len;
     for (let q = 0; q < parts; q++) {
       const ax = r[j] + (dx * q) / parts, az = r[j + 1] + (dz * q) / parts, bx = r[j] + (dx * (q + 1)) / parts, bz = r[j + 1] + (dz * (q + 1)) / parts, mx = (ax + bx) / 2, mz = (az + bz) / 2;
-      if (mx < 0 || mz < 0 || mx >= S || mz >= S || !isBuilt(t, mx, mz)) continue;
+      // Overlap the tapered end of a walk rather than leaving a gap in the wall.
+      if (mx < 0 || mz < 0 || mx >= S || mz >= S || !isBuilt(t, mx, mz) || (channel?.(ax, az) && channel(bx, bz))) continue;
       // One side has to be water and the other must not: the edge of a tile or of the next piece of water is no shore.
       const l = wet(mx - uz * 1.3, mz + ux * 1.3), o = wet(mx + uz * 1.3, mz - ux * 1.3);
       if (l === o) continue;
@@ -358,7 +382,10 @@ export function quays(t: Terrain, water: Lake[], mask: Mask, walls: Surf, trim: 
       // Stop the front wheel at the rim, before the coarse water grid can catch it.
       if (near && !(mask.at(mx + nx * 2.5, mz + nz * 2.5) & ROAD) && !(mask.at(mx, mz) & ROAD) && over(mx, mz, 5) === Infinity) {
         banks.push(ax - nx * 0.6, az - nz * 0.6, bx - nx * 0.6, bz - nz * 0.6);
-        if (!small && Math.min(ya, yb) - foot > 2.1 && street(mx - nx * 6, mz - nz * 6) < 14) trim.railing(at(ax, az, ya + high, -0.45), at(bx, bz, yb + high, -0.45), 0x2c3134);
+        if (!small && Math.min(ya, yb) - foot > 2.1 && byStreet(mx - nx * 6, mz - nz * 6)) trim.railing(at(ax, az, ya + high, -0.45), at(bx, bz, yb + high, -0.45), 0x2c3134);
+        else if (ledges && piece > 1.8 && Math.abs(ya - yb) < .09 * piece && Math.min(ya, yb) + high > foot + 1.22 && !(mask.at(mx - nx * .7, mz - nz * .7) & ROAD)) {
+          ledges.push(mx - nx * .12, (ya + yb) / 2 + high, mz - nz * .12, Math.atan2(nx, -nz), piece, Math.atan2((ya - yb) * s, piece));
+        }
       }
     }
   }

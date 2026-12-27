@@ -14,7 +14,7 @@ const same = (name: string) => plain(name).replace(/\bcompany\b/g, 'co').replace
 /** A bicycle on the pavement, with room behind it for the camera. Prefer a gap in the trees and parked cars. */
 function obstruction(w: World, p: Point, aim: Point, wall: boolean, high = false) {
   const { x, z } = p, d = distance(p, aim), dx = (aim.x - x) / d, dz = (aim.z - z) / d;
-  if (w.rise(x, z) === RISE.road || !footing(w, x, z) || w.wet(x, z) || w.onField(x, z) || w.push({ x, z }, 0.9)) return Infinity;
+  if (w.rise(x, z) === RISE.road || !footing(w, x, z) || w.wet(x, z) || w.onField(x, z) || w.push({ x, z }, 0.9, 0, -Infinity, true)) return Infinity;
   if (wall && w.between(x, z, aim.x, aim.z, 0.6)) return Infinity;
   // For a sign above the pavement we see over the planters and under the canopy. A trunk behind us blocks the camera.
   let cost = 0;
@@ -25,7 +25,7 @@ function obstruction(w: World, p: Point, aim: Point, wall: boolean, high = false
     if (!high && relief?.[(Math.floor((b - q.z) * k) * RELIEF + Math.floor((a - q.x) * k)) * 4 + 1]) cost += i < 6 ? 15 : 4;
     // Up close the camera swings to one side to see past the rider's shoulder.
     const room = high ? (i < 0 ? 1.9 : 1.25) : 0.8;
-    if (i !== 0 && i < 12 && w.push({ x: a, z: b }, room, high ? 1.7 : 0)) cost += i < 0 ? 25 : 9;
+    if (i !== 0 && i < 12 && w.push({ x: a, z: b }, room, high ? 1.7 : 0, -Infinity, true)) cost += i < 0 ? 25 : 9;
     if (i > 0 && w.onField(a, b)) return Infinity;
   }
   return cost;
@@ -139,7 +139,7 @@ export function approach(w: World, x: number, z: number, stop: Stop): Spot | nul
         fronts.push({ ...p, width, seed, height, corner: corner ? Math.sign(0.5 - at) : 0, nx: dz / width, nz: -dx / width, fitted, door: bay !== undefined });
       }
     };
-    const a = d.solid, f = d.fits, faces = d.faces;
+    const a = d.solid, f = d.fits, faces = d.faces, k = d.fitScale ?? 1;
     if (campus && faces) {
       // The walls for reflections share a building seed and carry the actual roof height.
       for (let i = 0; i < faces.length; i += 12) {
@@ -151,7 +151,7 @@ export function approach(w: World, x: number, z: number, stop: Stop): Spot | nul
       // On a steep hill a roof can be below the road. Prefer a wall with windows above ground.
       if (f[i + 7] < (f[i + 4] + f[i + 5]) / 2 + 1.8) continue;
       const door = f[i + 10] < 0 ? undefined : (f[i + 10] + 0.5) / f[i + 9];
-      wall(d.x + f[i], d.z + f[i + 1], d.x + f[i + 2], d.z + f[i + 3], true, door, f[i + 12], f[i + 7]);
+      wall(d.x + f[i] * k, d.z + f[i + 1] * k, d.x + f[i + 2] * k, d.z + f[i + 3] * k, true, door, f[i + 12], f[i + 7]);
     }
   }
   if (road) return street(w, ways, address);

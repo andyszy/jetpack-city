@@ -240,6 +240,23 @@ export class Highways {
     for (const o of new Set(c.filter((_, i) => i % 2 === 0).map((i) => this.paths[i]))) {
       if (o === p) continue;
       const t = o.onto(q.x, q.z), r = o.raw(t.s), run = o.run(t.s), mid = t.s > 3 && t.s < o.len - 3, same = r.dx * q.dx + r.dz * q.dz;
+      // Opposite carriageways meet at a single map point. Their inner
+      // stripes and shoulders start only once the lanes have parted.
+      if (own.one && run.one && !own.ramp && !run.ramp && same < -0.5 && t.d < SAME && (end ? t.s : o.len - t.s) < SAME) {
+        const span = Math.min(24, p.len / 2, o.len / 2);
+        let side = 0, d = 0;
+        while (d < span) {
+          d = Math.min(span, d + 1);
+          const a = p.raw(end ? s - d : d), b = o.raw(end ? d : o.len - d);
+          const gap = (b.z - a.z) * a.dx - (b.x - a.x) * a.dz;
+          side = Math.sign(gap);
+          if (Math.abs(gap) > (own.n * own.wide + run.n * run.wide) / 2 + 0.2) break;
+        }
+        if (side) {
+          const a = end ? s - d : 0, b = end ? s : d;
+          p.edges.push([side, a, b, 0]); p.shut.push([side, a, b]);
+        }
+      }
       // Of two that only begin at the same point the larger one stays.
       if (t.d > SAME || (run.flips || own.flips ? Math.abs(same) : same) < 0.5 || !run.one || !own.one || (!mid && (weight(run) < weight(own) || (weight(run) === weight(own) && this.paths.indexOf(o) > this.paths.indexOf(p))))) continue;
       const d = t.d - (run.ramp ? 0 : 1) - (mid ? 1 : 0);
@@ -434,14 +451,17 @@ export class Highways {
     return parts.flatMap(([a, b]) => this.cut(f.path, a, b, f.path.s, true)).map(({ p, lay, run }) => { const s = lengths(p); return { ...l, p, s, len: s[s.length - 1], half: Math.max(...lay.half), oneway: +run.one, cross: [], lay }; });
   }
   /** A freeway climbs evenly and is level from side to side, also on a hillside where the other half lies higher or lower: so the land under it takes the height of its own middle line, without the small ups and downs. The land at the edge of the square stays as it is, because the next square knows nothing of ours. */
-  level(g: Ground) {
+  level(g: Ground, cut?: (x: number, z: number, y: number) => number) {
     const { n, cell, size, h } = g, W = 40, STEP = 6, flat = cell * 1.3, sum = new Float32Array(h.length), all = new Float32Array(h.length), most = new Float32Array(h.length), even = [0, 1, 2].map(() => new Float32Array(h.length)), joins = this.joins();
     for (const p of this.paths) {
       // Beside the road that it leaves or joins a ramp lies as high as that one.
       const ends = [0, 1].map((e) => joins.find((j) => j.path === p && j.end === e)?.long ?? -1), spots: { x: number; z: number; dx: number; dz: number; s: number; y: number; half: number }[] = [];
       for (let s = 0; s <= p.len; s += STEP) {
         const q = p.place(s);
-        if (q.x > 0 && q.z > 0 && q.x < size && q.z < size && !p.on(s).high && s > ends[0] && s < p.len - ends[1]) spots.push({ ...q, s, y: g.height(q.x, q.z), half: Math.max(p.lanes(s, 1), p.lanes(s, -1)) + 2 });
+        if (q.x > 0 && q.z > 0 && q.x < size && q.z < size && !p.on(s).high && s > ends[0] && s < p.len - ends[1]) {
+          const h = g.height(q.x, q.z), y = cut && !p.run(s).ramp && p.run(s).rank === 7 ? cut(q.x, q.z, h) : h;
+          spots.push({ ...q, s, y, half: Math.max(p.lanes(s, 1), p.lanes(s, -1)) + 2 });
+        }
       }
       const near = new Map<number, [number, number, number, number]>();
       for (const [i, q] of spots.entries()) {
