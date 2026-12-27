@@ -50,6 +50,34 @@ it('recesses both seams and leaves sky between the two halves above the deck', (
   }
 });
 
+it('lights both edges of each seam, the crown lattice and the two red tips only at night', () => {
+  const lamps = meshes.filter((m): m is THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> =>
+    m.userData.lamp && m.material instanceof THREE.MeshStandardMaterial);
+  const white = lamps.find(m => m.material.emissive.b > m.material.emissive.r)!;
+  const red = lamps.find(m => m.material.emissive.r > 5 * m.material.emissive.b)!;
+  mark.move!(tower, 0, 1);
+  for (const lamp of [white, red]) expect(lamp.material.emissiveIntensity).toBeGreaterThan(1);
+  mark.move!(tower, 0, 0);
+  for (const lamp of [white, red]) expect(lamp.material.emissiveIntensity).toBeLessThanOrEqual(0.05);
+
+  const p = white.geometry.attributes.position, axis = new THREE.Vector2(43, 17).normalize();
+  const points = Array.from({ length: p.count }, (_, i) => {
+    const v = new THREE.Vector2(p.getX(i), p.getZ(i));
+    return { y: p.getY(i), along: axis.dot(v), across: axis.cross(v) };
+  });
+  const tips = new THREE.Box3().setFromObject(red);
+  expect(tips.min.y).toBeGreaterThan(554.5);
+  expect(tips.max.y).toBeCloseTo(new THREE.Box3().setFromObject(tower).max.y);
+  for (const side of [-1, 1]) {
+    expect(points.some(p => p.y > 520 && p.y < 550 && side * p.across > 10)).toBe(true);
+    expect(side < 0 ? -tips.min.z : tips.max.z).toBeGreaterThan(8);
+    for (const end of [-1, 1]) {
+      const lip = points.filter(p => end * p.along > 10 && side * p.across > 0 && side * p.across < 5.5);
+      for (const y of [9, 170, 304, 433, 512, 554.5]) expect(lip.some(p => p.y === y)).toBe(true);
+    }
+  }
+});
+
 it('keeps the skyline model small', () => {
   const triangles = meshes.reduce((sum, { geometry: g }) => sum + (g.index ?? g.attributes.position).count / 3, 0);
   expect(triangles).toBeLessThan(45000);

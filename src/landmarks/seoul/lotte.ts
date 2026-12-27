@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mix, smooth } from '../../shared/geo';
 import type { Landmark } from '../index';
-import { box, dye, Facade, flood, group, grown, made, type P2, type Parts, prism, rod } from '../kit';
+import { box, dye, Facade, flood, group, grown, lights, made, type P2, type Parts, prism, rod, shine } from '../kit';
 
 const height = [0, 100, 170, 250, 304, 384, 433, 463, 512, 555];
 const width = [0.985, 1, 0.995, 0.955, 0.895, 0.745, 0.62, 0.545, 0.43, 0.345];
@@ -64,8 +64,8 @@ class Strips {
   }
 }
 
-function fins(levels: Level[], crown: boolean) {
-  const metal = new Strips();
+function fins(levels: Level[], crown: boolean, lines: Parts) {
+  const metal = new Strips(), lips = new Strips(), colour = crown ? 0xbac9d0 : 0xa8becb;
   // Broader, shallow folds keep the highlights from flickering across the lake.
   const count = crown ? n : 1.5 * n;
   for (const sign of [1, -1]) for (let i = 0; i <= count; i++) {
@@ -76,10 +76,12 @@ function fins(levels: Level[], crown: boolean) {
       const at = (along: number, out: number): P2 => [sign * (x + along * dx + out * dz), sign * (z + along * dz - out * dx)];
       const r = lip ? 0.34 : crown ? len * 0.26 : len * 0.055;
       const d = lip ? 0.45 : crown ? 0.12 : 0.01 + r * 0.12;
-      metal.row(y, [at(-r, 0.01), at(0, d), at(r, 0.01)], !k);
+      // Light the folded edge itself, so there is no second strip fighting it by day.
+      (lip ? lips : metal).row(y, [at(-r, 0.01), at(0, d), at(r, 0.01)], !k);
     });
   }
-  return metal.finish(crown ? 0xbac9d0 : 0xa8becb);
+  lines.push(lips.finish(colour));
+  return metal.finish(colour);
 }
 
 function louvres() {
@@ -97,9 +99,10 @@ function louvres() {
   return dark.finish(0x25333c);
 }
 
-function crown(deck: Level) {
+function crown(deck: Level, lines: Parts) {
   const levels = [deck, ...[518,524,530,536,542,548,554.5].map(level)];
-  const rings = new Strips(), braces = new Strips(), frame: Parts = [fins(levels, true)], inside: Parts = [prism(deck.outline, 511.7, 512, 0x596167)];
+  const rings = new Strips(), braces = new Strips(), diamonds = new Strips(), red: Parts = [];
+  const frame: Parts = [fins(levels, true, lines)], inside: Parts = [prism(deck.outline, 511.7, 512, 0x596167)];
   // The walkway is the only thing crossing the slot above the roof plant.
   inside.push(dye(box(1.65, 0.36, 10, 0, 540, 0).rotateY(-turn), 0x636f78));
   for (const sign of [-1, 1]) {
@@ -114,6 +117,15 @@ function crown(deck: Level) {
       rings.row(y, edge, false);
       if (!i) return;
       inside.push(prism(grown(face, sign), y - 0.54, y - 0.04, cap ? 0xacb6b8 : 0x8899a4));
+      // Follow each bend between the rings rather than cutting through the shell.
+      const lo = levels[i - 1];
+      for (let j = 0; j < n; j += 5) for (let k = 0; k <= 5; k++) {
+        const t = k / 5, p = j + ((i + j) % 2 ? k : 5 - k);
+        const x = mix(lo.face[p][0], face[p][0], t), z = mix(lo.face[p][1], face[p][1], t);
+        const a = face[Math.max(0, p - 1)], b = face[Math.min(n, p + 1)], w = 0.42 / Math.hypot(b[0] - a[0], b[1] - a[1]);
+        const at = (d: number): P2 => [sign * (x * 1.01 + d * (b[0] - a[0])), sign * (z * 1.01 + d * (b[1] - a[1]))];
+        diamonds.row(mix(lo.y, y, t), [at(-w), at(w)], !k);
+      }
       for (const u of [-9, -3, 3, 9]) {
         const run = (i % 2 ? 3 : -3) * Math.sign(u);
         braces.row(levels[i - 1].y, beam(u - run, 0.14), true);
@@ -123,6 +135,7 @@ function crown(deck: Level) {
     frame.push(dye(box(0.09, 0.1, 10, sign * 0.76, 541, 0).rotateY(-turn), 0xdadeda));
     for (let i = -4; i <= 4; i += 2) frame.push(dye(box(0.09, 1, 0.09, sign * 0.76, 540.5, i).rotateY(-turn), 0xbec8cc));
     frame.push(dye(rod(0.1, 0.06, 1.2, sign * 4, 554.5, -sign * 12), 0xe5e5df));
+    red.push(dye(rod(0.37, 0.32, 0.65, sign * 4, 555.05, -sign * 12), 0x90241b));
     for (const x of [-6, 0, 6]) {
       inside.push(dye(box(4.2, 1.8, 2.6, x, 512.9, sign * 2.5).rotateY(-turn), 0x909a9e));
       inside.push(dye(rod(0.85, 0.85, 0.36, x, 513.8, sign * 2.5).rotateY(-turn), 0x45515b));
@@ -130,7 +143,8 @@ function crown(deck: Level) {
   }
   frame.push(rings.finish(0xe3e5e3));
   inside.push(braces.finish(0x858f98));
-  return [made(frame, 'paint'), made(inside, 'paint')];
+  lines.push(diamonds.finish(0xa8b7c0));
+  return [made(frame, 'paint'), made(inside, 'paint'), lights(red, 0xff1608)];
 }
 
 function entrances(face: P2[]) {
@@ -151,6 +165,17 @@ function entrances(face: P2[]) {
   return trim;
 }
 
+// Split at the original pane edges so a run of bays can share one room number.
+function panes(lo: Level, hi: Level) {
+  const bay = 2 * taper(lo.y);
+  const counts = lo.face.slice(1).map(([x, z], j) => Math.max(1, Math.round(Math.hypot(x - lo.face[j][0], z - lo.face[j][1]) / bay)));
+  return [lo, hi].map(({ face }) => face.flatMap(([x, z], j): P2[] => {
+    if (!j) return [[x, z]];
+    const [a, b] = face[j - 1], count = counts[j - 1];
+    return Array.from({ length: count }, (_, k): P2 => [mix(a, x, (k + 1) / count), mix(b, z, (k + 1) / count)]);
+  }));
+}
+
 function build() {
   const levels = [level(9)], walls = new Facade(), recess = new Strips();
   [4,3,6,5,10,7,5,7].forEach((count, i) => {
@@ -159,32 +184,43 @@ function build() {
   });
   const foot = level(0), deck = levels.at(-1)!;
   walls.ring(foot.outline, -3, 9, { style: 'glass', colour: 0xe4f1f2, floor: 12, bay: 2.1, above: true, top: levels[0].outline });
+  const panels = levels.slice(1).map((hi, i) => panes(levels[i], hi));
+  const rooms = foot.outline.map((_, i): P2 => [3 * i, 0]);
   for (const sign of [-1, 1]) {
-    levels.forEach(({ y, face, notch }, i) => {
+    let floor = 2;
+    levels.forEach(({ y, notch }, i) => {
       if (i) {
-        const lo = levels[i - 1];
-        walls.ring(grown(lo.face, sign), lo.y, y, { style: 'glass', colour: 0xcadce5, bay: 2 * taper(lo.y), floor: 4.1,
-          above: true, top: grown(face, sign), skip: [n] });
+        const lo = levels[i - 1], [bottom, top] = panels[i - 1], bays = bottom.length - 1;
+        // Warmer residential floors above the offices, with the same glass tint.
+        walls.ring(grown(bottom, sign), lo.y, y, { style: 'glass', colour: 0xcadce5, bay: 3, floor: 4.1, above: true,
+          top: grown(top, sign), skip: [bays], seed: lo.y < 170 ? 0.37 : 0.37 + 35 / 91 });
+        const row = i - 1 + (sign > 0 ? panels.length : 0);
+        for (let j = 0; j < bays; j++) rooms.push([7 * (3 * row + Math.floor(3 * j / bays)), floor]);
+        floor += Math.round((y - lo.y) / 4.1);
       }
       recess.row(y, grown(notch, sign), !i);
     });
   }
-  // Give adjacent panels different room numbers or the same lights repeat all the way round.
-  const glass = walls.mesh(), { grid, position, info } = glass.geometry.attributes;
-  for (let i = 0; i < grid.count; i += 6) {
-    const floor = Math.max(0, Math.round(position.getY(i) / 4.1));
-    for (let j = i; j < i + 6; j++) {
-      grid.setXY(j, grid.getX(j) + i / 2, grid.getY(j) + floor);
+  const glass = walls.mesh(), { grid, info } = glass.geometry.attributes;
+  rooms.forEach(([room, floor], i) => {
+    for (let j = i * 6; j < i * 6 + 6; j++) {
+      grid.setXY(j, grid.getX(j) + room, grid.getY(j) + floor);
       info.setW(j, info.getW(j) + floor);
     }
-  }
-  const trim = made([fins(levels, false), louvres(), ...entrances(foot.face), prism(grown(levels[0].outline, 1.009), 8.6, 9.1, 0xe9ebe7)], 'paint');
-  return group(...crown(deck), glass, trim, made([recess.finish(0x243743)], 'glass'));
+  });
+  const lines: Parts = [], cap = crown(deck, lines);
+  const trim = made([fins(levels, false, lines), louvres(), ...entrances(foot.face), prism(grown(levels[0].outline, 1.009), 8.6, 9.1, 0xe9ebe7)], 'paint');
+  // The slot has no rooms. Glass from the kit would light it like an office.
+  return group(...cap, glass, trim, made([recess.finish(0x1b2935)], 'steel'), lights(lines, 0xdfeaff));
 }
 
 export const LOTTE: Landmark[] = [
   // The spot is a link to the mall that the map gives no height. From afar it would be guessed as tall as the tower.
   { name: 'Lotte World Tower', lat: 37.512541, lon: 127.102658, look: 0, high: true, roaming: true, clear: 42, spots: [[-50, 43, 8]], body: [level(0).outline], build,
     fit(o, land) { o.position.y = o.userData.ground = land(o.position.x, o.position.z) ?? o.userData.ground ?? 9; },
-    move(o, _, night) { flood(o.children[0], night, 0xfff0da, 0.7, 600); } },
+    move(o, _, night) {
+      flood(o.children[0], night, 0xdfeaff, 0.075, 600);
+      flood(o.children[1], night, 0xffefd8, 0.08, 600);
+      shine(o, night, 8);
+    } },
 ];
