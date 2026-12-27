@@ -87,7 +87,7 @@ near.add(rider.rig);
 camera.layers.enable(FARTHER);
 
 let summer = false;
-interface City { extras: Extra[]; flakes?: Flurries; downpour?: Downpour; place: Place; world: World; props: Props; trim: Trimmings; turf: Turf; strewn: Strewn; life: Life; signs: Signs; marks: Landmarks; horizon: Horizon | null }
+interface City { extras: Extra[]; flakes?: Flurries; downpour?: Downpour; splashes?: import('./scene/splashes').Splashes | null; place: Place; world: World; props: Props; trim: Trimmings; turf: Turf; strewn: Strewn; life: Life; signs: Signs; marks: Landmarks; horizon: Horizon | null }
 let city: City | null = null, mode: 'loading' | 'flying' | 'riding' = 'loading', fly = 0, turnOfCity = 0, lightNo = 0, shownVersion = -1;
 const storm = new Storm(); let covered = false, coverWait = 0;
 
@@ -253,6 +253,7 @@ function setLight(n: number) {
 function closeCity() {
   const old = city;
   city = null; turnOfCity++; storm.settle(); shared.runoff.value.set(0, 0);
+  old?.splashes?.close();
   if (old) { old.flakes?.close(); old.downpour?.close(); old.props.close(); old.trim.close(); old.turf.close(); old.strewn.close(); old.life.close_(); old.signs.close(); old.marks.close(); for (const e of old.extras) e.close(); old.horizon?.close(); old.world.close(); }
 }
 
@@ -839,7 +840,7 @@ function step(dt: number, real: number) {
     if (Math.abs(camera.fov - fov()) > 0.02) for (const o of [camera, farCamera]) { o.fov = fov(); o.updateProjectionMatrix(); }
     ui.skiing(rider.skiing, rider.outside);
     const m = rider.manner;
-    sound.update(dt, noise = { skiing: rider.skiing, scooter: rider.scooter, kick: m.ride.kick, edge: Math.min(1, rider.skis.spray + .35 * Math.abs(rider.skis.lean)), v: rider.flight.on ? Math.hypot(rider.v, rider.flight.vy) : rider.v, push: m.ride.push, pace: m.pace, phase: rider.phase, brake: m.ride.brake, effort: m.effort, air: rider.air, surface: rider.surface, wet: c.flakes ? 0 : shared.wet.value, rain: covered ? shared.rain.value * 0.35 : shared.rain.value, night: shared.night.value, sea: shore(c.world, dt), busy: c.life.traffic, flying: mode === 'flying', outside: rider.out > 0.5, jet: rider.flight.on ? rider.flight.thrust : -1, high: rider.flight.on ? rider.flight.over : rider.roof ? rider.y - c.world.land(rider.x, rider.z) : 0 });
+    sound.update(dt, noise = { depth: rider.splash, skiing: rider.skiing, scooter: rider.scooter, kick: m.ride.kick, edge: Math.min(1, rider.skis.spray + .35 * Math.abs(rider.skis.lean)), v: rider.flight.on ? Math.hypot(rider.v, rider.flight.vy) : rider.v, push: m.ride.push, pace: m.pace, phase: rider.phase, brake: m.ride.brake, effort: m.effort, air: rider.air, surface: rider.surface, wet: c.flakes ? 0 : shared.wet.value, rain: covered ? shared.rain.value * 0.35 : shared.rain.value, night: shared.night.value, sea: shore(c.world, dt), busy: c.life.traffic, flying: mode === 'flying', outside: rider.out > 0.5, jet: rider.flight.on ? rider.flight.thrust : -1, high: rider.flight.on ? rider.flight.over : rider.roof ? rider.y - c.world.land(rider.x, rider.z) : 0 });
     tips.update(Math.min(real, 0.3), mode === 'riding' && !ui.busy && !landing(), rider.flight.on, rider.skiing);
     c.world.update(rider.x, rider.z, { camera, ...(rider.flight.on ? { flight: rider.flight } : { rider }) });
     c.world.grow(dt);
@@ -854,6 +855,13 @@ function step(dt: number, real: number) {
     wasHonk = c.life.honk;
     c.signs.update(dt, rider.x, rider.z);
     for (const e of c.extras) e.update(dt, rider);
+    if (c.splashes === undefined && (rider.depth !== undefined || (rider.washed && !rider.waiting))) {
+      c.splashes = null;
+      import('./scene/splashes').then(({ Splashes }) => {
+        if (city === c) { c.splashes = new Splashes(); near.add(c.splashes.mesh); }
+      }).catch((e) => console.warn('splashes', e));
+    }
+    c.splashes?.update(dt, rider);
     if (c.marks.update(time, shared.night.value, c.world, rider)) post.moving(c.marks.group, near, camera);
     // Floodlights are painted onto the ground. Sample the same pool for the rider and the powder in the air.
     if (rider.skiing) {
