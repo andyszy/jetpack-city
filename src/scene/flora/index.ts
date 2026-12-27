@@ -142,7 +142,7 @@ export function understorey(blocks: Float32Array[], trunks?: Map<string, number>
 export const STEPS = [[7, 2.1, 28], [15, 4.4, 85], [30, 7, 200]] as const;
 export function step(k: number, d: Float32Array, i: number, detail: number) {
   const look = LOOKS[NAMES[d[i + 6]]];
-  if (look.steps) return look.steps[k] * 2 * look.wide * d[i + 5];
+  if (look.steps) return look.steps[k] * 2 * look.wide * d[i + 5] * detail;
   const [near, scale, far] = STEPS[k];
   return Math.min(far, Math.max(near, scale * d[i + 12])) * detail;
 }

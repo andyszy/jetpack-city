@@ -530,10 +530,10 @@ export const LOOKS = {
   royal: palm('royal', 4.1, [0x425e26, 0x496127, 0x395522], new THREE.Color(1.55, 2.2, 2.48)),
   fan: palm('fan', 2.35, [0x475c2a, 0x4c632e, 0x425932], new THREE.Color(1.64, 2.05, 2.28)),
   date: palm('date', 3.8, [0x485e36, 0x50633a, 0x455b34], new THREE.Color(2.05, 1.88, 1.62)),
-  monkeypod: { high: pod.high, wide: pod.wide, girth: pod.trunk.girth, stems: 1, steps: [3.2, 6.4, 9], grow: rainTree, tint: [0x375222, 0x3d5826, 0x405a27], wood: 0x829eae, moss: 0.28 } as Look,
-  ficus: { high: fig.high, wide: fig.wide, girth: fig.trunk.girth, stems: 1, steps: [2.7, 5.2, 9], grow: ficus, tint: [0x2f4921, 0x334e23, 0x364e1e], wood: 0xc7c4b6, moss: 0.22, gloss: 1 } as Look,
-  mango: { high: fruit.high, wide: fruit.wide, girth: fruit.trunk.girth, stems: 1, steps: [3.2, 6, 9], grow: mango, tint: [0x304922, 0x354f25, 0x2d441f], wood: 0x829eae, moss: 0.19 } as Look,
-  banyan: { high: ban.high, wide: ban.wide, girth: ban.trunk.girth, stems: 1, steps: [2, 3.6, 7.5], grow: banyan, tint: [0x2f4921, 0x334e23, 0x364e1e], wood: new THREE.Color(0.88, 1.03, 1.29), moss: 0.17, gloss: 1 } as Look,
+  monkeypod: { high: pod.high, wide: pod.wide, girth: pod.trunk.girth, stems: 1, steps: [2.5, 5.2, 8], grow: rainTree, tint: [0x375222, 0x3d5826, 0x405a27], wood: 0x829eae, moss: 0.28 } as Look,
+  ficus: { high: fig.high, wide: fig.wide, girth: fig.trunk.girth, stems: 1, steps: [2.2, 4.3, 8], grow: ficus, tint: [0x2f4921, 0x334e23, 0x364e1e], wood: 0xc7c4b6, moss: 0.22, gloss: 1 } as Look,
+  mango: { high: fruit.high, wide: fruit.wide, girth: fruit.trunk.girth, stems: 1, steps: [2.6, 5, 8], grow: mango, tint: [0x304922, 0x354f25, 0x2d441f], wood: 0x829eae, moss: 0.19 } as Look,
+  banyan: { high: ban.high, wide: ban.wide, girth: ban.trunk.girth, stems: 1, steps: [1.5, 2.8, 6.5], grow: banyan, tint: [0x2f4921, 0x334e23, 0x364e1e], wood: new THREE.Color(0.88, 1.03, 1.29), moss: 0.17, gloss: 1 } as Look,
 };
 export type LookName = keyof typeof LOOKS;
 export const NAMES = Object.keys(LOOKS) as LookName[];

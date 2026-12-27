@@ -212,15 +212,17 @@ it('chooses tropical broad trees by apparent crown width without moving the othe
   const d = new Float32Array(18);
   d[5] = 1; d[6] = NAMES.indexOf('monkeypod'); d[12] = 16.5;
   const steps = () => [0, 1, 2].map((k) => Math.round(step(k, d, 0, 1)));
-  expect(steps()).toEqual([70, 141, 198]);
+  expect(steps()).toEqual([55, 114, 176]);
   d[5] = 0.5;
-  expect(steps()).toEqual([35, 70, 99]);
+  expect(steps()).toEqual([28, 57, 88]);
   d[6] = NAMES.indexOf('mango');
-  expect(steps()).toEqual([27, 51, 77]);
+  expect(steps()).toEqual([22, 43, 68]);
   d[5] = 1;
-  expect(steps()).toEqual([54, 102, 153]);
+  expect(steps()).toEqual([44, 85, 136]);
   d[6] = NAMES.indexOf('ficus');
-  expect(steps()).toEqual([25, 49, 85]);
+  expect(steps()).toEqual([21, 40, 75]);
+  // Thick woods and phones bring every plant's steps closer.
+  expect(step(0, d, 0, 0.6)).toBeCloseTo(step(0, d, 0, 1) * 0.6);
   d[6] = NAMES.indexOf('round'); d[12] = 12;
   expect(steps()).toEqual([25, 53, 84]);
   d[12] = 44;
@@ -238,7 +240,7 @@ it('keeps the geometry, cards and shading of all other looks byte for byte', () 
         for (const byte of new Uint8Array(a.array.buffer)) h = Math.imul(h ^ byte, 16777619) >>> 0;
       }
     }
-    expect(h).toBe([3697517104, 734760723, 2461123359][level]);
+    expect(h).toBe([3340651035, 651912172, 3118753500][level]);
   }
 });
 
