@@ -240,6 +240,7 @@ export function terrainOf(around: (VectorTile | null)[], tx: number, ty: number,
   // just outside it so a wall on the other side gets the right grade.
   const g = new Ground(n, size, h);
   g.beyond = (x, z) => gridHeight(fine, w - 1, x / cell + M, z / cell + M);
+  g.around = read;
   return { g, level, built, wet: new Set(), hue };
 }
 

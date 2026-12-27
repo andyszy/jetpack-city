@@ -47,7 +47,7 @@ New York and Detroit have early versions. Everywhere else, the game builds the s
 | `J` | Jetpack on, and again to come straight down onto whatever is below: a street, a field, a roof. `Space` climbs, `Q` sinks, `Shift` flies faster |
 | `K` | Swap the bike for an electric scooter, or back. It kicks off with one foot and keeps to 15 mph; `Shift` takes the limit off |
 | `L` | List of landmarks. Pick one to go there |
-| `T` | Day or night |
+| `T` | Afternoon or night, dry or in the rain. Cities with snow stay dry |
 | `V` | See the rider, or ride from the saddle |
 | `C` | Ride in another city |
 | `N` `B` `M` `R` | Labels, bell, sound, back to the street |

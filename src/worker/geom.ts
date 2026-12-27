@@ -28,6 +28,10 @@ export const STREET = 1 / 16, GUTTER = 2 / 16, /** A street of concrete slabs. *
 export const GRANITE = STONE + 1 / 16, CAST = 12.25, /** An upright wall with a patch of fresh paint. */ PATCHED = 12.3125, STAND = 12.375, /** The same, overgrown with ivy. */ GROWN = 12.5, MESH = 11.25;
 export const STRIP_LIGHT = PLAIN + 2 / 16;
 export const GIWA = SHINGLE + 1 / 16, EAVE = SHINGLE + 2 / 16, LATTICE = SHINGLE + 3 / 16, ASHLAR = SHINGLE + 4 / 16, BRICKS = SHINGLE + 5 / 16, SKYLIGHT = SHINGLE + 6 / 16;
+/** A gutter across the mouth of a side street. Only the water is visible. */
+export const CHANNEL = GUTTER + 4 / 16;
+/** Water along an exposed kerb where there is no separate gutter slab. */
+export const RILL = 4 / 16;
 /** Asphalt, paint or a concrete wall beneath a tunnel roof. */
 export const COVERED = 7 / 16;
 
@@ -223,6 +227,8 @@ export class Ground {
   bare(x: number, z: number) { const g = this.split?.[clamp(Math.floor(z / this.cell), 0, this.n - 1) * this.n + clamp(Math.floor(x / this.cell), 0, this.n - 1)] ? this.fine! : this; return gridHeight(g.h, g.n, x / g.cell, z / g.cell); }
   /** For foundations that cross the edge of the tile. */
   beyond?: (x: number, z: number) => number;
+  /** The same smoothed hills on either side of a tile edge, up to forty metres beyond it. */
+  around?: (x: number, z: number) => number;
   fill?: (x: number, z: number, y: number) => number;
   /** Paving left on the ground after carrying the street and its paint up a bank. */
   offBank?: (poly: number[], paint?: number) => number[][];
