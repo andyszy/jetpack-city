@@ -37,7 +37,7 @@ function find(raw: Raw[], x: number, z: number) {
 }
 
 /** The street map has no building IDs. A part sits inside the outline that the map says to hide. */
-function partOf(o: Raw, whole: Raw) {
+export function partOf(o: Raw, whole: Raw) {
   if (o === whole) return true;
   if (whole.group) return whole.group === o.group;
   if (!whole.hidden || o.hidden || o.x0 < whole.x0 - 1 || o.x1 > whole.x1 + 1 || o.z0 < whole.z0 - 1 || o.z1 > whole.z1 + 1) return false;

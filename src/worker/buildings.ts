@@ -3,7 +3,7 @@ import { hash, clamp } from '../shared/geo';
 import type { Region } from '../shared/region';
 import { FLOWER_ROWS, RISE, SHOP_HEAD, SHOP_HEIGHT } from '../shared/types';
 import { DRIVE, GRAVEL, Ground, HOUSE, Mask, ROAD, SHINGLE, Surf, WATER, YARD } from './geom';
-import type { Front } from './book';
+import { type Front, partOf } from './book';
 import { box, civic, neighbours, type Raw, type Use } from './facts';
 import { areaOf, inPolygon, inRing } from './rings';
 import { bulb, columns, dome, door as portal, type Grand, grandOf, nave, pagoda, type Plan, point, type Site, steeple, stoneOf, sweep, timber } from './grand';
@@ -93,7 +93,9 @@ export function readHouses(raw: Raw[], size: number, region: Region, seed: numbe
   // Chance goes by the place on the map, not by metres: those differ a little with the spot where the ride began, and a house must look the same from everywhere.
   const grid = 8192 / size;
   const hanok = hanokHomes(raw, region, size, seed, ways, tile);
-  const out: House[] = [], edge = (62 / EXT) * size, { likely, usual, small } = neighbours(raw, tops);
+  const out: House[] = [], edge = (62 / EXT) * size, { likely, usual, small } = neighbours(raw.filter((o) => !keepOut((o.x0 + o.x1) / 2, (o.z0 + o.z1) / 2, o.rings)), tops);
+  // Only an outline that is hidden behind its parts knows how high the tallest of them is.
+  const wholes = raw.filter((o) => o.hidden && o.hi);
   // A station can be just building=yes. Trust the point inside the building,
   // never the closest house to a school yard or the name of a business.
   for (const p of sights) {
@@ -116,7 +118,8 @@ export function readHouses(raw: Raw[], size: number, region: Region, seed: numbe
     if (o.lo || cover || o.use === 'small') return o.lo ? o.lo + 3 : cover ? 3.6 : 2.8 + s * 0.6;
     if (o.civic === 'fire') return area < 600 ? 5.4 : 8.8;
     if (o.civic === 'school') return area < 550 || s < .32 ? 4.5 : 8.2;
-    return (o.use === 'house' && area < 260 ? 0 : likely(o, area, s)) || guess(area, s);
+    const h = (o.use === 'house' && area < 260 ? 0 : likely(o, area, s)) || guess(area, s);
+    return wholes.reduce((least, whole) => (whole.hi < least && partOf(o, whole) ? whole.hi : least), h);
   };
   if (ways.length) skywalks(raw, ways, size, edge, o => {
     const area = Math.abs(areaOf(o.rings[0])), mx = (o.x0 + o.x1) / 2, mz = (o.z0 + o.z1) / 2;

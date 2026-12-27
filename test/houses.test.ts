@@ -160,6 +160,14 @@ describe('what a building is', () => {
     neighbours([...low, under, tower], () => 0);
     expect([under.hi, tower.hi]).toEqual([0, 35]);
   });
+  it('keeps a wing of unknown height below the roof of its building, and learns nothing from what a model replaces', () => {
+    const region = regionFor(37.5125, 127.1027, 'kr'), pieces = [0, 1, 2, 3, 4, 5].map((i) => raw(300 + i * 20, 300, 18, { hi: 555, use: 'office' }));
+    const mall = raw(300, 340, 90, { hidden: true, hi: 61 }), wing = raw(302, 342, 86, { use: 'shop' }), beside = raw(425, 300, 30, { use: 'shop' });
+    const heights = (gone: boolean) => { const list = readHouses([...pieces, mall, wing, beside].map((o) => ({ ...o })), 1800, region, 7, (x, z) => gone && z < 320 && x < 424, true); return [wing, beside].map((o) => list.find((b) => Math.min(...b.rings[0].filter((_, i) => i % 2 === 0)) === o.x0)!.h); };
+    expect(heights(false)[0]).toBeLessThanOrEqual(61);
+    expect(heights(false)[1]).toBeGreaterThan(300);
+    expect(heights(true)[1]).toBeLessThan(80);
+  });
   it('draws a car park as one, and no cottages between towers', () => {
     const region = regionFor(42.3314, -83.0458, 'us'), towers = [0, 1, 2, 3, 4, 5].map((i) => raw(300 + i * 60, 300, 40, { hi: 70, use: 'office' }));
     const list = readHouses([...towers, raw(320, 360, 40, { hi: 14, use: 'parking' }), raw(420, 360, 14, { hi: 5 }), raw(1200, 1200, 10, { hi: 6, use: 'house' }), raw(1000, 1000, 70, { hi: 8, use: 'works' })], 1800, region, 7, () => false, true);
