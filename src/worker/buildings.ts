@@ -107,6 +107,15 @@ export function readHouses(raw: Raw[], size: number, region: Region, seed: numbe
   }
   // Houses of prayer that the building data knows and the street map does not.
   const known = [...sights, ...raw.filter((o) => o.faith && !o.lo).map((o) => ({ x: (o.x0 + o.x1) / 2, z: (o.z0 + o.z1) / 2, cls: 'place_of_worship', sub: o.faith }))];
+  // A part without a height stands no higher than the building it belongs to, however tall the tower next door is.
+  const wholes = raw.filter(o => o.hidden && (o.hi || o.floors) && !o.lo), within = (o: Raw, h: number) => {
+    const x = (o.x0 + o.x1) / 2, z = (o.z0 + o.z1) / 2;
+    for (const w of wholes) {
+      const top = w.hi || w.floors * 3.5 + 0.6;
+      if (h > top && x > w.x0 && x < w.x1 && z > w.z0 && z < w.z1 && inPolygon(w.rings, x, z)) h = top;
+    }
+    return h;
+  };
   // An unmeasured wall must reach the walkway at the height we give it below.
   const height = (o: Raw, area: number, s: number, steep = false, cover = false) => {
     if (o.hi) return o.hi;
@@ -116,7 +125,7 @@ export function readHouses(raw: Raw[], size: number, region: Region, seed: numbe
     if (o.lo || cover || o.use === 'small') return o.lo ? o.lo + 3 : cover ? 3.6 : 2.8 + s * 0.6;
     if (o.civic === 'fire') return area < 600 ? 5.4 : 8.8;
     if (o.civic === 'school') return area < 550 || s < .32 ? 4.5 : 8.2;
-    return (o.use === 'house' && area < 260 ? 0 : likely(o, area, s)) || guess(area, s);
+    return within(o, (o.use === 'house' && area < 260 ? 0 : likely(o, area, s)) || guess(area, s));
   };
   if (ways.length) skywalks(raw, ways, size, edge, o => {
     const area = Math.abs(areaOf(o.rings[0])), mx = (o.x0 + o.x1) / 2, mz = (o.z0 + o.z1) / 2;
