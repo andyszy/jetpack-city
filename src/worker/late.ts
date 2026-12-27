@@ -30,7 +30,8 @@ export interface Bare {
 export function grow(sheet: Sheet, { tx, ty, lod, locks, cut, local, aisle, x0, z0, size, seed, region, mask, g, open, fronts, avoid, planted, onRoad, playing, paved, over, lift }: Bare, walk: Surf & { raised?: unknown }, guesses?: { trees: number[]; posts: number[] }) {
   const known = treesOf(sheet, size, !!guesses), trees: number[] = [], forms: number[] = [], posts: number[] = [], yard: number[] = [];
   for (const [ax, az, bx, bz] of fronts ?? []) cutBack(known, ax, az, bx, bz);
-  shade(known, mask, size, lod ? 0.35 : 0.6, lod ? 0 : 2.5);
+  // A partial list holds street and park trees, whose crowns shade mown grass and paths.
+  if (!guesses) shade(known, mask, size, lod ? 0.35 : 0.6, lod ? 0 : 2.5);
   for (const rings of open) mask.fill(rings, WOOD, true);
   clearCliffs(g, mask);
   locks?.mow(mask);

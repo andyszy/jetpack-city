@@ -90,6 +90,15 @@ it('keeps photo trees while waiting, then clears just the guesses and posts unde
   expect(after.missing! & (SURVEY | LATE)).toBe(0);
 });
 
+it('leaves the lawn and paths under a partial survey as mapped', async ({ onTestFinished }) => {
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const origin = originAt(21.345, -157.85), trees = Array.from({ length: 25 }, (_, i) => ({ x: 120 + (i % 5) * 12, z: 120 + Math.floor(i / 5) * 12, h: 14, r: 11, name: 'monkeypod', trunk: .8 }));
+  const sheet = await unpack(new Uint8Array(packed({ tx: 1008, ty: 7198, trees }, new Map())).buffer);
+  const built = await buildTile(ground(origin, { layers: {} }, { has: async () => true, get: async (kind: string) => kind === 'trees' ? sheet : null }), 1008, 7198, 0, false, vi.fn());
+  expect(built.forms!.filter((s, i) => i % 4 === 0 && s === speciesOf('monkeypod')).length).toBe(25);
+  expect(built.meshes.woods).toBeUndefined();
+});
+
 it('keeps the same trees from another start and when the survey comes late', async ({ onTestFinished }) => {
   const origin = originAt(47.61, -122.33);
   const layer = (type: number, properties: object, p: number[][]) => ({ extent: SIZE, length: 1, feature: () => ({ type, properties, loadGeometry: () => [p.map(([x, y]) => ({ x, y }))] }) });
