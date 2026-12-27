@@ -29,8 +29,8 @@ export const CARD = {
   ],
   podFar: [[0, 0.5], [0.19, 0.04], [0.17, 0.91], [0.88, 0.12], [0.92, 0.98], [0.99, 0.5]],
 };
-/** The kinds of bark on the other picture. 0 is a leaf. */
-export const BARK = { fir: 1, cedar: 2, rough: 3, smooth: 4, green: 5 };
+/** The kinds of bark on the other picture. 0 is a leaf. A hanging root uses smooth bark, redder towards its tip. */
+export const BARK = { fir: 1, cedar: 2, rough: 3, smooth: 4, green: 5, root: 6 };
 
 /** A number between 0 and 1 for each call, always the same row for the same seed. */
 export function dice(seed: number) { let s = (seed * 7919 + 13) % 2147483647; return (a = 0, b = 1) => { s = (s * 16807) % 2147483647; return a + ((b - a) * s) / 2147483647; }; }

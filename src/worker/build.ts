@@ -730,8 +730,14 @@ export async function buildTile(site: Site, tx: number, ty: number, lod: number,
   if (trails && finish) trails.paint(finish);
   // Keep the ground and paving for the late job when sending the buffers to the rider.
   const ride = g.fine ?? g, bank = hills !== g ? hills.fine?.h : undefined;
+  const lawns = near && !listed && region.tropic && region.dry <= 0.6 ? new Uint8Array(props.trees.length / 6) : undefined;
+  if (lawns) for (let i = 0; i < lawns.length; i++) {
+    if (forms[i * 4] >= 0) continue;
+    const m = mask.at(props.trees[i * 6] - x0, props.trees[i * 6 + 2] - z0);
+    if (m & LAWN && !(m & (WOOD | YARD | HOUSE | ROAD | WATER))) lawns[i] = 1;
+  }
   return {
-    faces: near ? f32(faces) : undefined,
+    faces: near ? f32(faces) : undefined, lawns,
     key: `${tx}/${ty}`, tx, ty, lod, x: x0, z: z0, size, cells: ride.n, heights: pending ? ride.h.slice() : ride.h, banks: pending ? bank?.slice() : bank, cover: finish, paving: (photo ? 0 : region.europe ? 2 : 1) + (trails && finish ? 3 : 0), relief: reliefOf(houses, mask, props.trees, x0, z0, size, forms),
     meshes: {
       land: surface, use: use.mesh(size), green: green.mesh(size), woods: blanket?.mesh(size), water: wet.mesh(size), walk: walk.mesh(size), curb: curb.mesh(size),

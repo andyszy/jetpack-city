@@ -70,6 +70,8 @@ export class World {
   origin: Origin; region: Region;
   readonly hasWinter: boolean;
   readonly tiles = new Map<string, Loaded>();
+  /** The spread of fused trunks is known only after neighbouring crowns have made room. */
+  readonly trunks?: Map<string, number>;
   readonly group = new THREE.Group();
   /** Counts up whenever a tile comes or goes. */
   version = 0;
@@ -101,6 +103,7 @@ export class World {
     for (let i = 0; i < bodies.length; i += 4) this.still.add(i, bodies[i], bodies[i + 1], bodies[i + 2], bodies[i + 3], 2);
     this.origin = originAt(lat, lon);
     this.region = regionFor(lat, lon, cc); lampsIn(this.region, this.origin);
+    if (this.region.tropic && this.region.dry <= 0.6) this.trunks = new Map();
     this.hasWinter = this.region.snow > 0;
     if (summer) this.region.snow = 0;
     this.slopes = runsNear(this.origin, this.region.snow, () => !this.dead)?.then(p => { if (!this.dead) this.pistes = p; });
@@ -360,7 +363,7 @@ export class World {
         drifts.add(i, x0, z0, x1, z1, 0);
       }
     }
-    for (let i = 0; i < d.posts.length; i += 4) posts.add(i, d.posts[i], d.posts[i + 1], d.posts[i], d.posts[i + 1], 1.5);
+    for (let i = 0; i < d.posts.length; i += 4) posts.add(i, d.posts[i], d.posts[i + 1], d.posts[i], d.posts[i + 1], this.trunks ? 2.5 : 1.5);
     if (!d.lod) for (const road of d.roads) if (!road.bridge && (road.rank > 1 || forFeet(road) || road.drive)) for (let i = 0; i + 5 < road.pts.length; i += 3) {
       if (road.drive && !road.drive.includes(i)) continue;
       lanes.add(laneSegs.length, road.pts[i], road.pts[i + 2], road.pts[i + 3], road.pts[i + 5], road.half + Math.max(road.gravel ? .75 : 0, road.walk));
@@ -429,7 +432,7 @@ export class World {
     const both = (a: Float32Array, b: Float32Array) => { const o = new Float32Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; }, had = d.posts.length;
     d.missing! &= ~LATE;
     d.trees = grown.trees; d.forms = grown.forms.length ? grown.forms : undefined; d.yard = both(d.yard, grown.yard); d.posts = both(d.posts, grown.posts); d.relief = t.relief = grown.relief; d.late = performance.now();
-    for (let i = had; i < d.posts.length; i += 4) t.posts.add(i, d.posts[i], d.posts[i + 1], d.posts[i], d.posts[i + 1], 1.5);
+    for (let i = had; i < d.posts.length; i += 4) t.posts.add(i, d.posts[i], d.posts[i + 1], d.posts[i], d.posts[i + 1], this.trunks ? 2.5 : 1.5);
     stand(d);
     for (const [name, m] of Object.entries(meshes) as [Layer, Mesh | undefined][]) if (m) {
       const mesh = this.sheet(d, name, m);
@@ -761,13 +764,16 @@ export class World {
     p.x += nx * (edge + r); p.z += nz * (edge + r);
     return edge + r;
   }
+  private postRadius(a: Float32Array, i: number) {
+    return this.trunks?.get(`${a[i]},${a[i + 1]}`) ?? a[i + 2];
+  }
   /** Moves a point out of the walls, trees, posts and parked cars it touches. Returns how hard it touched. Who is off the ground clears what is lower. */
   push(p: { x: number; z: number }, r: number, clear = 0, /** Walls that end below this height do not count. With Infinity those of houses never do. */ above = -Infinity): number {
     let hit = 0;
     for (let go = 0; go < 3; go++) {
       let deep = 0, nx = 0, nz = 0;
       for (const t of this.around(p.x, p.z, 60)) for (const i of t.posts.get(p.x, p.z)) {
-        const a = t.data.posts, ex = p.x - a[i], ez = p.z - a[i + 1], d = Math.hypot(ex, ez), far = r * 0.75 + a[i + 2];
+        const a = t.data.posts, ex = p.x - a[i], ez = p.z - a[i + 1], d = Math.hypot(ex, ez), far = r * 0.75 + this.postRadius(a, i);
         if (far - d > deep && clear < a[i + 3] - 0.12) { deep = far - d; nx = d ? ex / d : 1; nz = d ? ez / d : 0; }
       }
       if (clear < 1.7) for (const group of this.bystanders) {
@@ -818,7 +824,7 @@ export class World {
     // On approach count tree trunks and poles too. They cannot be landed on.
     if (approach && t) for (const i of t.posts.get(x, z)) {
       const a = t.data.posts;
-      if (Math.hypot(a[i] - x, a[i + 1] - z) < 1 + a[i + 2]) y = Math.max(y, this.land(x, z) + a[i + 3]);
+      if (Math.hypot(a[i] - x, a[i + 1] - z) < 1 + this.postRadius(a, i)) y = Math.max(y, this.land(x, z) + a[i + 3]);
     }
     return Math.max(y, this.marks?.(x, z) ?? -Infinity);
   }

@@ -1,17 +1,22 @@
-import { type BufferGeometry, Color } from 'three';
+// @ts-expect-error the project does not carry the types of node
+import { readdirSync, readFileSync } from 'node:fs';
+import { type BufferGeometry, Color, Line3, type Vector3 } from 'three';
 import { expect, it, vi } from 'vitest';
 import { Flora, step, understorey } from '../src/scene/flora';
+import { BARK, Body, V } from '../src/scene/flora/body';
 import { EVEN, LOOKS, type LookName, NAMES, pageOf } from '../src/scene/flora/grow';
 import { dress } from '../src/scene/flora/kinds';
+import { originAt, tileSize } from '../src/shared/geo';
 import { type Region, regionFor } from '../src/shared/region';
 import { speciesOf } from '../src/shared/species';
 import { TREE } from '../src/shared/types';
 import { Ground, LAWN, Mask, WOOD } from '../src/worker/geom';
-import { kindOf } from '../src/worker/grove';
+import { kindOf, treesOf } from '../src/worker/grove';
 import { plant } from '../src/worker/streets';
+import { unpack } from '../src/worker/survey';
 
 const honolulu = regionFor(21.31, -157.85, 'us'), singapore = regionFor(1.29, 103.85, 'sg'), miami = regionFor(25.8, -80.2, 'us'), dubai = regionFor(25.2, 55.27, 'ae');
-const seattle = regionFor(47.61, -122.33, 'us'), paris = regionFor(48.86, 2.35, 'fr');
+const seattle = regionFor(47.61, -122.33, 'us'), paris = regionFor(48.86, 2.35, 'fr'), rome = regionFor(41.9, 12.5, 'it');
 function tree(region: Region, turn = 0, size = 1.8, y = 0, kind = TREE.leaf, species?: string, high = 0, wide = 0, room?: () => number) {
   const d = { look: -1, high: 0, wide: 0, tint: new Color(), moss: 0 };
   expect(dress(d, region, kind, size, 0, 0, turn, species, high, wide, y, room)).toBe(true);
@@ -119,7 +124,7 @@ it('keeps the mango broad and low with short sprays at each distance', () => {
   }
 });
 
-it('keeps the banyan crown on short, well-lit sprays at each distance', () => {
+it('keeps the ficus crown on short, well-lit sprays at each distance', () => {
   expect(pageOf('ficus')).toBe('ficus');
   for (const level of [0, 1, 2] as const) {
     const body = LOOKS.ficus.grow(level), g = body.done(), { position, leaf } = g.attributes;
@@ -153,7 +158,7 @@ it('keeps palms out of a broad crown in the next block in either order', () => {
     a.set([x, 1, 0, 0, 1, 1, NAMES.indexOf(name)]);
     return a;
   };
-  for (const name of ['mango', 'monkeypod'] as const) for (const reverse of [false, true]) {
+  for (const name of ['mango', 'monkeypod', 'banyan'] as const) for (const reverse of [false, true]) {
     const tree = block(name, 130), near = block('royal', 124), far = block('royal', 115), row = [tree, near, far];
     understorey(reverse ? row.reverse() : row);
     expect(NAMES[near[6]]).toBe('slip');
@@ -225,7 +230,7 @@ it('chooses tropical broad trees by apparent crown width without moving the othe
 it('keeps the geometry, cards and shading of all other looks byte for byte', () => {
   for (const level of [0, 1, 2] as const) {
     let h = 2166136261;
-    for (const name of NAMES) if (name !== 'ficus') {
+    for (const name of NAMES) if (name !== 'banyan') {
       const look = JSON.stringify([name, LOOKS[name], EVEN[name], pageOf(name)]);
       for (const byte of new TextEncoder().encode(look)) h = Math.imul(h ^ byte, 16777619) >>> 0;
       const g = LOOKS[name].grow(level).done();
@@ -233,8 +238,128 @@ it('keeps the geometry, cards and shading of all other looks byte for byte', () 
         for (const byte of new Uint8Array(a.array.buffer)) h = Math.imul(h ^ byte, 16777619) >>> 0;
       }
     }
-    expect(h).toBe([1340337960, 3525820815, 3854151178][level]);
+    expect(h).toBe([3697517104, 734760723, 2461123359][level]);
   }
+});
+
+it('keeps the shorter surveyed banyans as ficus', async () => {
+  const size = tileSize(originAt(21.345, -157.85));
+  let big = 0, small = 0;
+  for (const file of readdirSync('public/honolulu')) if (file.startsWith('s-trees-')) {
+    const sheet = await unpack(new Uint8Array(readFileSync(`public/honolulu/${file}`)).buffer);
+    for (const t of treesOf(sheet, size, true)) if (t.s === speciesOf('banyan')) {
+      const d = tree(honolulu, 0, 1, 0, TREE.leaf, 'banyan', t.h, t.r);
+      expect(d.name).toBe(t.h >= 10 ? 'banyan' : 'ficus');
+      if (d.name === 'banyan') big++; else small++;
+    }
+  }
+  expect([big, small]).toEqual([188, 292]);
+});
+
+it('gives a few of the largest open lawn sites to banyans only in wet tropical lowlands', () => {
+  const d = { look: -1, high: 0, wide: 0, tint: new Color(), moss: 0 };
+  const row = (region: Region, wall = 36, size = 1.8, y = 10, lawn = true) => Array.from({ length: 4096 }, (_, i) => {
+    dress(d, region, TREE.leaf, size, 0, 0, i * 2.39996 % 6.28, undefined, 0, 0, y, () => wall, lawn);
+    return NAMES[d.look];
+  });
+  for (const region of [honolulu, singapore]) {
+    const stand = row(region), share = stand.filter(n => n === 'banyan').length / stand.length;
+    expect(share).toBeGreaterThan(0.05);
+    expect(share).toBeLessThanOrEqual(1 / 12);
+    expect(stand.filter(n => n === 'monkeypod').length).toBeGreaterThan(stand.length / 2);
+    expect(row(region, 36, 1.8, 10, false)).toEqual(stand.map(n => n === 'banyan' ? 'monkeypod' : n));
+    expect(tree(region, 0, 1, 0, TREE.leaf, 'banyan', 10, 6.4)).toMatchObject({ name: 'banyan', high: 10, wide: 6.4 });
+    expect(tree(region, 0, 1, 0, TREE.leaf, 'banyan', 9.99, 6.4).name).toBe('ficus');
+  }
+  for (const trees of [row(honolulu, 17.99), row(singapore, 36, 1.6), row(singapore, 36, 2, 1500), row(dubai), row(seattle), row(rome)]) {
+    expect(trees).not.toContain('banyan');
+  }
+});
+
+it('keeps the banyan wide, open below and on small fig sprays', () => {
+  expect(pageOf('banyan')).toBe('ficus');
+  for (const level of [0, 1, 2] as const) {
+    const body = LOOKS.banyan.grow(level), g = body.done(), { position, leaf } = g.attributes;
+    let low = Infinity, high = 0, wide = 0, shade = 1;
+    for (let i = 0; i < position.count; i++) {
+      shade = Math.min(shade, leaf.getX(i));
+      if (leaf.getW(i)) continue;
+      low = Math.min(low, position.getY(i)); high = Math.max(high, position.getY(i));
+      wide = Math.max(wide, Math.hypot(position.getX(i), position.getZ(i)));
+    }
+    expect(body.tris).toBeLessThanOrEqual([30000, 10000, 3400][level]);
+    expect(sprayLengths(g).longest).toBeLessThanOrEqual([0.95, 1.35, 1.9][level]);
+    expect(shade).toBeGreaterThanOrEqual(0.45);
+    expect(low).toBeCloseTo(5, 0);
+    expect(high).toBeCloseTo(17, 0);
+    expect(wide).toBeCloseTo(14, 0);
+  }
+});
+
+it('joins every aerial root to the wood and sinks the same pillars into the ground at each distance', ({ onTestFinished }) => {
+  const tube = vi.spyOn(Body.prototype, 'tube');
+  onTestFinished(() => { tube.mockRestore(); });
+  const feet = [];
+  for (const level of [0, 1, 2] as const) {
+    tube.mockClear();
+    const { position, leaf, uv } = LOOKS.banyan.grow(level).done().attributes;
+    const paths = tube.mock.calls.map(([path]) => path);
+    const reach = (p: Vector3) => Math.hypot(p.x, p.z);
+    const arms = paths.filter(p => p[0].y < 1 && reach(p.at(-1)!) > 9);
+    const limbs = arms.flatMap(p => p.slice(1).map((q, i) => new Line3(p[i], q)));
+    const attached = (p: Vector3) => limbs.some(l => l.closestPointToPoint(p, true, V()).distanceTo(p) < 0.001);
+    const pillars = paths.filter(p => p[0].y < 2 && reach(p[0]) >= 3 && p.at(-1)!.y - p[0].y > 3 && reach(p.at(-1)!.clone().sub(p[0])) < 1);
+    const bases = new Set(pillars.map(p => p[0]));
+    expect(bases.size).toBeGreaterThanOrEqual(7);
+    expect(bases.size).toBeLessThanOrEqual(12);
+    for (const p of pillars) {
+      expect(attached(p.at(-1)!)).toBe(true);
+      expect(p[0].y).toBeLessThanOrEqual(0);
+      expect(reach(p[0])).toBeLessThanOrEqual(10);
+    }
+    feet.push([...bases]);
+    let roots = 0, top = 0, width = 0;
+    for (let j = 0; j < position.count; j++) if (Math.round(leaf.getW(j) * 8) === BARK.root) {
+      const left = V().fromBufferAttribute(position, j), right = V().fromBufferAttribute(position, j + 1);
+      if (uv.getY(j) === 0) {
+        top = left.y; width = left.distanceTo(right);
+        expect(attached(left.lerp(right, 0.5))).toBe(true);
+      } else if (uv.getY(j) === 1) {
+        expect(left.y).toBeGreaterThan(0);
+        expect(top - left.y).toBeGreaterThanOrEqual(0.5);
+        expect(top - left.y).toBeLessThanOrEqual(5.001);
+        expect(left.distanceTo(right)).toBeLessThan(width * 0.2);
+        roots++;
+      }
+      j++;
+    }
+    expect(roots).toBeGreaterThan(40);
+  }
+  expect(feet[1]).toEqual(feet[0]);
+  expect(feet[2]).toEqual(feet[0]);
+});
+
+it('checks two full banyan radii across grid cells and collides only with the surviving mass', async ({ onTestFinished }) => {
+  vi.stubGlobal('document', { createElement: () => ({}) }); vi.stubGlobal('matchMedia', () => ({ matches: false }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  const { World, Cells } = await import('../src/world');
+  const trees = [15.75, 32.25].map(x => {
+    const a = new Float32Array(18);
+    a.set([x, 0, 0, 0, 1, 1, NAMES.indexOf('banyan')]);
+    return a;
+  });
+  const trunks = new Map<string, number>(), posts = new Cells(16);
+  for (const [i, d] of trees.entries()) posts.add(i * 4, d[0], 0, d[0], 0, 2.5);
+  const tile = { posts, walls: new Cells(24), data: { posts: Float32Array.of(15.75, 0, 0.2, 9, 32.25, 0, 0.2, 9) } };
+  const world = Object.assign(Object.create(World.prototype), { trunks, around: () => [tile], still: new Cells(24), bystanders: [] });
+  const hit = (x: number) => world.push({ x: x + 1.2, z: 0 }, 0.4);
+  understorey(trees, trunks);
+  expect(trees.map(t => NAMES[t[6]])).toEqual(['banyan', 'slip']);
+  expect(hit(15.75)).toBeCloseTo(0.56);
+  expect(hit(32.25)).toBe(0);
+  understorey([trees[1]], trunks);
+  expect(hit(15.75)).toBe(0);
+  expect(hit(32.25)).toBeCloseTo(0.56);
 });
 
 it('keeps rain trees out of the mountains, desert and narrow gaps', () => {
@@ -279,7 +404,7 @@ it('dresses the surveyed palms, flowering crowns and slender evergreens of Honol
     const k = kindOf({ s: speciesOf(species), h, r, x: 50, z: 50, known: true, pit: false, trunk: .3 }, mask);
     expect(k).toBe(kind ?? TREE.leaf);
     expect(Flora.prototype.covers(k, true)).toBe(true);
-    expect(tree(honolulu, 0, 1, 0, k, species, h, r).name).toBe(look);
+    expect(tree(honolulu, 0, 1, 0, k, species, h, r).name).toBe(species === 'banyan' && h >= 10 ? 'banyan' : look);
   }
 });
 

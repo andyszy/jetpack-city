@@ -37,7 +37,7 @@ const grove = (x: number, z: number, k: number) => { const s = Math.sin(Math.flo
 /** Colours for each kind of thing, in the order of THING. */
 const COATS = [[0xb3261c, 0xb3261c, 0xd8a81c, 0x9fa4a3], [0xffffff], [0xffffff], [0x8d8a84, 0x9a5a3c, 0x55595b, 0x3f4a42], [0xffffff], [0x4c6350, 0x7d8380, 0x2f4d6b], [0xffffff], [0xa3392c, 0x2f5a45, 0xd9cdb0, 0x27415f, 0xc98a2c], [0xd8d2c4, 0x6b4a30, 0x3a3f42, 0xb9a582], [0x23282c, 0x2c4a66, 0x7d2a26, 0x35584a, 0xb8b4a8, 0x1b1d1f]].map((l) => l.map((c) => new THREE.Color(c)));
 const BIN = 128;
-/** A tree has ten numbers here: those of TileData.trees and then those of TileData.forms, where a species of -1 says that nobody has measured it. */
+/** A tree has ten numbers here: TileData.trees then TileData.forms. Negative species are guesses, -2 on open lawn. */
 const WOODY = 10, NAMED = SPECIES.map((s) => s.name), SHRUB = numberOf('shrub'), EVERGREEN = new Set((['shrub', 'holly', 'madrona'] as Species[]).map(numberOf));
 /** From far away small trees are lost between the large ones. */
 const lost = (a: Float32Array, i: number, d: number) => a[i + 6] >= 0 && d > FROM_AFAR && a[i + 7] < 3.5 + (d - FROM_AFAR) / 90;
@@ -60,7 +60,7 @@ export class Props {
 
   constructor(private world: World, eye: Eye) {
     const wood = bark(), region = world.region;
-    this.flora = new Flora(region, () => { this.seen = -1; }, (x, z) => world.roomForTree(x, z));
+    this.flora = new Flora(region, () => { this.seen = -1; }, (x, z) => world.roomForTree(x, z), world.trunks);
     this.group.add(this.flora.group);
     const leaves = (picture: number) => {
       const m = new THREE.MeshLambertMaterial({ map: PICTURES[picture] ??= leafPicture(picture), alphaTest: 0.4, alphaToCoverage: true, side: THREE.DoubleSide }), size = m.map!.userData.size as number;
@@ -155,6 +155,7 @@ export class Props {
       const k = (Math.floor((a[i] - t.x) / BIN) + 1) * 64 + Math.floor((a[i + 2] - t.z) / BIN) + 1, l = lists.get(k) ?? [];
       for (let j = 0; j < step; j++) l.push(a[i + j]);
       if (step < width) for (let j = 0, q = (i / 6) * 4; j < 4; j++) l.push(f ? f[q + j] : -1);
+      if (name === 'trees' && t.lawns?.[i / 6]) l[l.length - 4] = -2;
       lists.set(k, l);
     }
     const out = new Map([...lists].map(([k, l]) => [k, new Float32Array(l)]));
@@ -241,7 +242,7 @@ export class Props {
     };
     // The closest get the full shape. So these wait until all are known.
     const region = this.world.region, first: [number, Float32Array, number][] = [];
-    const reach = region.alpine ? 405 : high ? 2200 : 1100, blocks = this.blocks('trees', WOODY, p.x, p.z, reach + (region.tropic ? 16 : 0)), share = this.thinned(blocks);
+    const reach = region.alpine ? 405 : high ? 2200 : 1100, blocks = this.blocks('trees', WOODY, p.x, p.z, reach + (this.world.trunks ? 18 : region.tropic ? 16 : 0)), share = this.thinned(blocks);
     flora.sort(p, high, blocks, high ? [] : this.blocks('yard', 8, p.x, p.z, 190), reach, WOODY, NAMED);
     const close = blocks.filter(([d]) => d <= CLOSE + BIN * 0.71);
     if (!high) this.each('trees', WOODY, p.x, p.z, CLOSE, (a, i, d) => { if (!lost(a, i, d)) first.push([d, a, i]); }, close);

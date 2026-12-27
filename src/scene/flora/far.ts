@@ -60,7 +60,7 @@ export class Far {
           vec3 c; float light = .5 + .5 * vLeaf.x;
           if (vLeaf.w < .06) { vec4 q = card_(vCard); if (q.a < .42) discard; float leafy = smoothstep(.04, .16, texture(uSlopes, vCard).b); c = mix(q.rgb * uWood, q.rgb / .3 * tone_(vLeaf), leafy); }
           // Wood is kept as a share of the light grey that the trunk gets on the card.
-          else { float k = floor(vLeaf.w * 8. + .5) - 1.; light = .25 * vLeaf.x; c = (.45 + .55 * vLeaf.x) *  mix(wood_(texture(uBark, vec3(vCard, k)).rgb, k) * uWood, uPeel.rgb, uPeel.a * .5) * (.45 + .55 * texture(uBark, vec3(vCard, k + 5.)).b) / ${GREY}; }
+          else { float k = bark_(); light = .25 * vLeaf.x; c = (.45 + .55 * vLeaf.x) *  mix(wood_(texture(uBark, vec3(vCard, k)).rgb, k) * uWood, uPeel.rgb, uPeel.a * .5) * (.45 + .55 * texture(uBark, vec3(vCard, k + 5.)).b) / ${GREY}; }
           oColour = vec4(sqrt(clamp(c * .4, 0., 1.)), 1.); oTurn = vec4(normalize(vTurn) * .5 + .5, light);
         }`,
     });
@@ -155,6 +155,7 @@ export class Far {
     float wood = 1. - smoothstep(.25, .5, t.a);
     // A slim stem still holds up the crown when it is less than a pixel across.
     if (vOwn.y >= ${coco}. && vOwn.y <= ${NAMES.indexOf('date')}.) c.a *= 1. + wood * smoothstep(.5, 2.5, lod);
+    if (vOwn.y == ${NAMES.indexOf('banyan')}.) c.a *= 1. + wood * .65;
     diffuseColor = vec4(c.rgb * c.rgb * 2.5 * mix(vColor.rgb * mix(.22, 1.12, smoothstep(.2, .95, vShade)), vec3(${GREY}), wood), min(1., c.a * (1. + .22 * lod)));
     diffuseColor.rgb = frosted(diffuseColor.rgb, turn_.y, vShade, c.g * c.g * .75);
     // The half of a crown that is turned away from the sun lies in the shade of the other. How far out a leaf is and on which side tells how deep.

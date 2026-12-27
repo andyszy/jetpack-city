@@ -15,6 +15,7 @@ import { back, moving } from '../film/marks';
 import { LIT } from '../light';
 import { ROOM, world as shared } from '../materials';
 import { sheet, small } from '../pack';
+import { BARK } from './body';
 import type { Look } from './grow';
 
 /** Brightness that the leaves on the cards have on average: see plain() in tools/plants/cards.mjs. */
@@ -70,7 +71,12 @@ export const AGAINST = /* glsl */ `
   float against_(vec3 p, mat4 v) { return .5 - .5 * dot(normalize(p), (v * vec4(uLxAll[${LIT.sun}].xyz, 0.)).xyz); }`;
 /** Bark as light, from what a screen shows. The scans were taken in different light. k: its place on the picture. */
 export const WOOD = /* glsl */ `
-  vec3 wood_(vec3 c, float k) { return pow(c, vec3(2.2)) * (k < .5 ? vec3(1.5, 1.6, 1.9) : k < 1.5 ? vec3(1.7, 2.5, 3.6) : k < 2.5 ? vec3(1.6, 1.75, 1.9) : vec3(1.25)); }`;
+  bool root_() { return floor(vLeaf.w * 8. + .5) == ${BARK.root}.; }
+  float bark_() { return (root_() ? ${BARK.smooth}. : floor(vLeaf.w * 8. + .5)) - 1.; }
+  vec3 wood_(vec3 c, float k) {
+    if (root_()) c *= mix(vec3(1.), vec3(1.24, .91, .78), vCard.y);
+    return pow(c, vec3(2.2)) * (k < .5 ? vec3(1.5, 1.6, 1.9) : k < 1.5 ? vec3(1.7, 2.5, 3.6) : k < 2.5 ? vec3(1.6, 1.75, 1.9) : vec3(1.25));
+  }`;
 /** Two versions of a plant take each other's place point by point. own.x: from 0 to 1 what is there of the one that comes, below 0 what the one that goes has to give up, 2 all. uCome: the same for all new plants together, when they take the place of the simple trees. */
 export const SWAP = /* glsl */ `
   // Another pattern in each picture. The camera puts many of them together, so that no dots are seen.
@@ -144,7 +150,7 @@ export function barkSkin(p: Pictures, look: Look): THREE.MeshLambertMaterial {
       .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${SWAP}`)
       .replace('#include <color_fragment>', /* glsl */ `
   ${ROOM} swap_(vOwn.x); ${WAYS}
-  { float k = floor(vLeaf.w * 8. + .5) - 1.; vec3 at = vec3(k == 1. ? vCard * vec2(1., .5) : vCard, k), c = texture(uBark, at).rgb, n = texture(uBark, at + vec3(0., 0., ${BARKS}.)).rgb;
+  { float k = bark_(); vec3 at = vec3(k == 1. ? vCard * vec2(1., .5) : vCard, k), c = texture(uBark, at).rgb, n = texture(uBark, at + vec3(0., 0., ${BARKS}.)).rgb;
     // Moss grows out of the grooves, on what faces up or north.
     vec3 turn = (vec4(normalize(vNormal), 0.) * viewMatrix).xyz;
     float moss = max(0., vOwn.y) * smoothstep(.35, .75, vOwn.y * .5 + turn.y * .55 - turn.z * .16 + (texture(uBark, vec3(vCard * .37, ${BARKS - 1}.)).g - .35) * 1.1 - n.b * .18 + .12);

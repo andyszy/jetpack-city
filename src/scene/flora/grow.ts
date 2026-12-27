@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BARK, Body, CARD, dice, type Rect, V } from './body';
 import { palm } from './palms';
+import { banyan as ban } from './species/banyan';
 import { ficus as fig } from './species/ficus';
 import { mango as fruit } from './species/mango';
 import { monkeypod as pod } from './species/monkeypod';
@@ -321,18 +322,31 @@ function mango(level: Level): Body {
   return b;
 }
 
+/** Flat shoots below the resolution of a tube. */
+function twig(b: Body, from: THREE.Vector3, to: THREE.Vector3, radius: readonly [number, number], point = false) {
+  const dir = to.clone().sub(from).normalize(), side = dir.clone().cross(V(0, 1)).normalize(), n = side.clone().cross(dir);
+  const edge = (p: THREE.Vector3, s: number, k: number) => b.vert(p.clone().addScaledVector(side, s * radius[k]), n, s, k, 0.56, 0, 0, BARK.smooth);
+  const left = edge(from, -1, 0), right = edge(from, 1, 0), tip = edge(to, point ? 0 : -1, 1);
+  b.tri(left, right, tip);
+  if (!point) b.tri(right, edge(to, 1, 1), tip);
+}
+
+const square = [[0.002, 0.998], [0.002, 0.002], [0.998, 0.998], [0.998, 0.002]];
 /** At a distance the longer sprays take the place of the bare twigs, right down to the fork. */
-function ficusBunch(b: Body, from: THREE.Vector3, centre: THREE.Vector3, out: THREE.Vector3, i: number, level: Level, inner: boolean) {
-  const f = fig.bunch, r = dice(617 + i), size = inner ? r(0, 0.32) : r() ** 0.76, turn = r(0, 2 * Math.PI);
+function ficusBunch(b: Body, from: THREE.Vector3, centre: THREE.Vector3, out: THREE.Vector3, i: number, level: Level, inner: boolean, f: typeof fig.bunch | typeof ban.bunch = fig.bunch) {
+  const r = dice(617 + i), size = inner ? r(0, 0.32) : r() ** 0.76, turn = r(0, 2 * Math.PI);
   const [few, many] = f.clusters[level], [short, long] = f.length[level];
   const count = Math.round(THREE.MathUtils.lerp(few, many, size) * (inner ? 0.55 : 1));
-  const back = from.clone().sub(centre).clampLength(0, f.stagger), reach = THREE.MathUtils.lerp(...f.reach, size);
-  const light = inner ? 0.46 : r(0.6, 0.78) + 0.012 * (centre.y - fig.dome.height);
+  const back = from.clone().sub(centre).clampLength(0, f.stagger), reach = THREE.MathUtils.lerp(f.reach[0], f.reach[1], size);
+  const large = f === ban.bunch, light = inner ? 0.46 : r(0.6, 0.78) + 0.012 * (centre.y - (large ? ban.crown.height : fig.dome.height));
   for (let j = 0; j < Math.min(f.twigs, count); j++) {
     const slot = j * 5 % f.twigs, y = 1 - 2 * (slot + 0.5) / f.twigs, a = turn + slot * 2.39996;
     const dir = polar(a, Math.sqrt(1 - y * y), y).addScaledVector(out, 0.32).normalize();
     const fork = centre.clone().addScaledVector(back, j * 0.618 % 1), tip = level ? fork : fork.clone().addScaledVector(dir, reach * r(0.78, 1.1));
-    if (!level) b.tube([fork, tip], taper(f.radius), 3, BARK.smooth, { light: 0.48 });
+    if (!level) {
+      if (large) twig(b, fork, tip, f.radius);
+      else b.tube([fork, tip], taper(f.radius), 3, BARK.smooth, { light: 0.48 });
+    }
     const leaf = dice(3217 + i * f.twigs + j), beat = leaf();
     for (let k = j; k < count; k += f.twigs) {
       const leader = k < f.twigs, t = leaf(), length = THREE.MathUtils.lerp(short, long, level ? 0.4 * size + 0.6 * t : t);
@@ -341,7 +355,8 @@ function ficusBunch(b: Body, from: THREE.Vector3, centre: THREE.Vector3, out: TH
       const base = leader ? tip : fork.clone().lerp(tip, leaf(0.25, 1));
       const card = Math.floor(leaf() * CARD.ficus.length), tone = leaf(0.83, 1.16);
       b.hold = base;
-      for (const [q, [u, v]] of CARD.ficus[card].entries()) {
+      const outline = large && (level || !leader) ? square : CARD.ficus[card];
+      for (const [q, [u, v]] of outline.entries()) {
         const p = base.clone().addScaledVector(along, length * u).addScaledVector(across, length * (0.5 - v));
         const n = p.clone().sub(centre), rim = n.dot(out);
         n.addScaledVector(out, 0.42).addScaledVector(along, 0.18).add(V(0, 0.39)).normalize();
@@ -371,6 +386,113 @@ function ficus(level: Level): Body {
     const bend = base.clone().lerp(centre, 0.54).add(polar(a + Math.PI / 2, vary(limb.bend), limb.arch));
     b.tube(level ? [base, centre] : [base, bend, centre], taper(limb.shoot), level ? 3 : 4, BARK.smooth, { light: 0.47 });
     ficusBunch(b, level ? base : bend, centre, out, i, level, inner);
+  }
+  return b;
+}
+
+/** Every version keeps the same bends where roots take hold. */
+function aerial(b: Body, arm: THREE.Vector3[], props: number[], a: number, i: number, level: Level) {
+  const { pillar, curtain: f, limb } = ban, r = dice(1701 + i);
+  const steps = (arm.length - 1) / (limb.path.length - 1);
+  const on = (k: number, t: number) => {
+    const u = (k - 1 + t) * steps, j = Math.floor(u);
+    return arm[j].clone().lerp(arm[j + 1], u - j);
+  };
+  for (const [j, reach] of props.entries()) {
+    const k = limb.path.findIndex(([d]) => d >= reach), d = limb.path[k - 1][0];
+    const at = (reach - d) / (limb.path[k][0] - d), head = on(k, at);
+    const radius = j ? r(...pillar.second) : r(...pillar.radius);
+    const collar = Math.min(radius * 1.32, 0.85 * THREE.MathUtils.lerp(limb.path[k - 1][2], limb.path[k][2], at));
+    const foot = head.clone().add(polar(a + Math.PI / 2, r(-pillar.lean, pillar.lean), 0)).setY(pillar.foot);
+    const ankle = foot.clone().setY(0.17), knee = foot.clone().lerp(head, 0.46).add(polar(a, r(-0.19, 0.19), 0));
+    const neck = knee.clone().lerp(head, 0.81).add(polar(a, r(-0.22, 0.22), 0));
+    const spine = [ankle, knee, neck, head];
+    const path = level === 2 ? [foot, ankle, head] : [foot, ...(level ? spine : new THREE.CatmullRomCurve3(spine).getPoints(6))];
+    b.tube(path, t => t === 1 ? collar : radius * (1.16 - 0.37 * Math.sin(t * Math.PI)), [7, 5, 3][level], BARK.smooth, { light: 0.83, flare: pillar.flare });
+    if (!j && level < 2) {
+      const ridge = spine.map((p, j) => p.clone().add(polar(a + j * 1.1, radius * (1 - j / 3), 0)));
+      b.tube([foot, ...ridge], t => radius * (0.49 - 0.29 * t), level ? 3 : 5, BARK.smooth, { light: 0.76 });
+    }
+  }
+  for (let k = 1; k < limb.path.length; k++) {
+    const span = r(...f.spread) / arm[(k - 1) * steps].distanceTo(arm[k * steps]), mid = r(span / 2, 1 - span / 2);
+    const count = Math.round(r(...f.strands)), long = r(2.7, f.drop[1]), drift = r(-f.drift, f.drift);
+    for (let j = 0; j < count; j++) {
+      const u = (j + r(0.05, 0.95)) / count - 0.5, t = mid + span * u;
+      const head = on(k, t), thick = THREE.MathUtils.lerp(limb.path[k - 1][2], limb.path[k][2], t);
+      const length = Math.min(head.y - thick - 0.24, f.drop[1] - thick, f.drop[0] + (long - f.drop[0]) * r() ** 0.68 * (1 - Math.abs(u) * 0.47));
+      const angle = a + r(-1.28, 1.28), width = r(...f.width), bend = r(-f.drift, f.drift);
+      if (length < [0, 1.57, 2.74][level]) continue;
+      const n = polar(angle + Math.PI / 2, 1, 0.42), across = polar(angle, width * [0.5, 0.62, 1.15][level], 0);
+      const parts = [4, 2, 1][level];
+      for (let h = 0; h <= parts; h++) {
+        const v = h / parts, p = head.clone().add(polar(a, drift * v + bend * Math.sin(v * 6), -(length + thick) * v));
+        for (const side of [-1, 1]) {
+          const edge = p.clone().addScaledVector(across, side * (1 - 0.89 * v));
+          strip(b, h * 2 + (side + 1) / 2, b.vert(edge, n, side * 0.09, v, 0.66 + v * 0.29, 0, 0, BARK.root));
+        }
+      }
+    }
+  }
+}
+
+/** A fork carries a fan of shoots, the low ones trailing down either side. */
+function billow(b: Body, base: THREE.Vector3, angle: number, i: number, level: Level, fork: typeof ban.crown.forks[number]) {
+  const { limb, crown } = ban, r = dice(841 + i), [k, turn, reach, height, spread, rise, skirt, count] = fork;
+  const vary = (v: number) => r(-v, v), a = angle + rad * (turn + vary(crown.turn)), across = polar(a + Math.PI / 2, 1, 0);
+  const joint = polar(a, reach + vary(0.47), height + vary(crown.lift));
+  const bend = base.clone().lerp(joint, 0.66).addScaledVector(across, vary(limb.bend * 3)).add(V(0, 0.48));
+  const shoulder = base.clone().add(polar(angle, 1.65 - k * 0.32, 0.61));
+  const rim = k === limb.path.length - 1;
+  const path = rim ? [joint] : new THREE.CubicBezierCurve3(base, shoulder, bend, joint).getPoints([6, 3, 1][level]);
+  if (!rim) b.tube(path, taper(limb.fork), level ? 3 : 6, BARK.smooth, { light: 0.66 });
+  const phase = r(0, 2 * Math.PI);
+  for (let j = 0; j < count; j++) {
+    const t = 2 * (j + 0.45) / count - 1, w = Math.sqrt(1 - t * t), ray = phase + j * 2.39996;
+    const delta = polar(a, Math.cos(ray) * w * crown.reach, t * (t < 0 ? skirt : rise) + vary(0.32));
+    delta.addScaledVector(across, Math.sin(ray) * w * spread);
+    const tip = joint.clone().add(delta), start = rim ? joint : joint.clone().lerp(path.at(-2)!, (1 - t) * [0.32, 0.16, 0.055][level]);
+    const elbow = start.clone().lerp(tip, 0.51).addScaledVector(across, vary(limb.bend)).add(V(0, 0.39));
+    const shoot = level ? [start, tip] : new THREE.QuadraticBezierCurve3(start, elbow, tip).getPoints(3);
+    if (level < 2) b.tube(shoot, taper(limb.shoot), 3, BARK.smooth, { light: 0.56 });
+    else twig(b, start, tip, limb.shoot, true);
+    ficusBunch(b, shoot.at(-2)!, tip, delta.normalize(), i * 8 + j, level, false, ban.bunch);
+  }
+  return joint;
+}
+
+/** Each buttress rises into a stem, bends out of the bundle and runs nearly level over its own roots. */
+function banyan(level: Level): Body {
+  const b = new Body(), { trunk, limb, crown } = ban;
+  const core = trunk.spine.map(([x, y]) => V(x, y));
+  b.tube(core, taper(trunk.radius), [13, 8, 5][level], BARK.smooth, { around: 5, light: 0.58 });
+  ficusBunch(b, core.at(-2)!, core.at(-1)!, V(0, 1), 256, level, false, ban.bunch);
+  for (const [i, [turn, bend, lift, ...props]] of limb.arms.entries()) {
+    const r = dice(137 + i), a = rad * turn, twist = rad * trunk.twist * Math.sign(bend), across = polar(a + Math.PI / 2, 1, 0);
+    const stem = trunk.stem.map(([d, y], j) => polar(a + twist * Math.sin(j * 1.45), d, y + Math.max(0, j - 3) * lift * 0.44));
+    const arm = limb.path.map(([d, y], j) => polar(a, d, y + lift + r(-limb.lift, limb.lift)).addScaledVector(across, bend * Math.sin(j * 1.7 + 0.2)));
+    const ends = crown.forks.map((fork, j) => billow(b, arm[fork[0]], a, i * crown.forks.length + j, level, fork));
+    const curve = new THREE.CatmullRomCurve3([...stem, ...arm, ends.at(-1)!]);
+    const sizes = [...trunk.stem.map(p => p[2]), ...limb.path.map(p => p[2]), limb.fork[1]];
+    const path = [stem[0]], radii: number[] = [sizes[0]], wood = [];
+    for (let k = 1; k < sizes.length; k++) {
+      if (level === 2 && k === 1) continue;
+      const bearing = k > stem.length && k < sizes.length - 1;
+      const parts = bearing ? 3 : k < stem.length ? (level ? 1 : 2) : 3 - level;
+      for (let j = 1; j <= parts; j++) {
+        const p = curve.getPoint((k - 1 + j / parts) / (sizes.length - 1));
+        path.push(p); radii.push(THREE.MathUtils.lerp(sizes[k - 1], sizes[k], j / parts));
+        if (bearing || (k === stem.length && j === parts)) wood.push(p);
+      }
+    }
+    b.tube(path, t => radii[Math.round(t * (radii.length - 1))], [9, 5, 3][level], BARK.smooth, { around: 2, light: 0.75 });
+    if (level < 2) for (const side of [-1, 1]) {
+      const dir = a + side * rad * r(12, 27), radius = r(...trunk.fold);
+      const fold = [polar(dir, r(2.5, 4.1), -0.12), polar(dir + twist, 1.79, 0.15), polar(dir, 1.34, 0.65),
+        polar(dir - twist * 0.52, 1.21, 1.96), polar(dir, 1.13, 3.18), stem.at(-1)!];
+      b.tube(level ? [fold[0], fold[2], fold[3], fold[5]] : new THREE.CatmullRomCurve3(fold).getPoints(9), t => radius * (0.22 + 0.78 * Math.sin(Math.PI * t)), level ? 3 : 6, BARK.smooth, { light: 0.81 });
+    }
+    aerial(b, wood, props, a, i, level);
   }
   return b;
 }
@@ -411,10 +533,11 @@ export const LOOKS = {
   monkeypod: { high: pod.high, wide: pod.wide, girth: pod.trunk.girth, stems: 1, steps: [3.2, 6.4, 9], grow: rainTree, tint: [0x375222, 0x3d5826, 0x405a27], wood: 0x829eae, moss: 0.28 } as Look,
   ficus: { high: fig.high, wide: fig.wide, girth: fig.trunk.girth, stems: 1, steps: [2.7, 5.2, 9], grow: ficus, tint: [0x2f4921, 0x334e23, 0x364e1e], wood: 0xc7c4b6, moss: 0.22, gloss: 1 } as Look,
   mango: { high: fruit.high, wide: fruit.wide, girth: fruit.trunk.girth, stems: 1, steps: [3.2, 6, 9], grow: mango, tint: [0x304922, 0x354f25, 0x2d441f], wood: 0x829eae, moss: 0.19 } as Look,
+  banyan: { high: ban.high, wide: ban.wide, girth: ban.trunk.girth, stems: 1, steps: [2, 3.6, 7.5], grow: banyan, tint: [0x2f4921, 0x334e23, 0x364e1e], wood: new THREE.Color(0.88, 1.03, 1.29), moss: 0.17, gloss: 1 } as Look,
 };
 export type LookName = keyof typeof LOOKS;
 export const NAMES = Object.keys(LOOKS) as LookName[];
-export const pageOf = (n: LookName) => n === 'monkeypod' || n === 'mango' || n === 'ficus' ? n : LOOKS[n].palm ? 'palms' : 'leaves';
+export const pageOf = (n: LookName) => n === 'banyan' ? 'ficus' : n === 'monkeypod' || n === 'mango' || n === 'ficus' ? n : LOOKS[n].palm ? 'palms' : 'leaves';
 /** Brightness and transmission of the three coarser versions, then shadow shares for the middle and far maps and, optionally, the nearest. */
 export const EVEN: Partial<Record<LookName, readonly number[]>> = {
   oldFir: [1.02, 1.07, 1.12, 1, 1, 0.75, 1, 1],
@@ -444,4 +567,5 @@ export const EVEN: Partial<Record<LookName, readonly number[]>> = {
   monkeypod: [1, 1, 1.06, 1, 1, 0.54, 1, 0.95],
   ficus: [1, 1.01, 0.91, 1, 1, 0.55, 0.64, 0.9, 0.46],
   mango: [1, 1.02, 0.87, 1, 0.96, 0.55, 0.65, 0.86, 0.54],
+  banyan: [1.01, 1.01, 0.91, 1, 1, 0.55, 0.64, 0.9, 0.46],
 };

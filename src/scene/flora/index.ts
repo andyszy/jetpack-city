@@ -63,7 +63,7 @@ class Herd {
 /** Numbers of a dressed plant: x, y, z, turn, how much higher and wider than its model, which look, red, green, blue, moss (negative: share in flower), a number of its own, and its size in metres. Then what frame() remembers:
  * the version you see, the one that takes its place, how far that has come (0 none), and in which picture it was last seen. Last how much thicker its trunk is than that of the model. */
 const N = 18;
-const mango = NAMES.indexOf('mango'), ficus = NAMES.indexOf('ficus'), rain = NAMES.indexOf('monkeypod'), slip = NAMES.indexOf('slip');
+const mango = NAMES.indexOf('mango'), ficus = NAMES.indexOf('ficus'), rain = NAMES.indexOf('monkeypod'), banyan = NAMES.indexOf('banyan'), slip = NAMES.indexOf('slip');
 /** Names that say little about the tree. */
 const VAGUE = new Set(['palm', 'broadleaf', 'conifer']);
 const replaced = new WeakMap<Float32Array, Map<number, Float32Array>>();
@@ -74,8 +74,10 @@ const surveyed = new WeakMap<Float32Array, Set<number>>();
 export const ROOM = 0.62;
 /** Index the whole stand before checking crowns and palms, including those in the next block or tile.
  * A small tree underneath keeps the trunk the rider can bump into. */
-export function understorey(blocks: Float32Array[]) {
-  const crowns = new Map<number, number[]>(), key = (x: number, z: number) => Math.floor(x / 16) * 65536 + Math.floor(z / 16);
+export function understorey(blocks: Float32Array[], trunks?: Map<string, number>) {
+  let cell = 16;
+  const crowns = new Map<number, number[]>(), key = (x: number, z: number) => Math.floor(x / cell) * 65536 + Math.floor(z / cell);
+  trunks?.clear();
   // A nearer trunk may have arrived on a neighbouring tile since the last sort.
   for (const d of blocks) {
     const saved = replaced.get(d);
@@ -93,12 +95,16 @@ export function understorey(blocks: Float32Array[]) {
   const broad: [d: Float32Array, i: number, r: number, real: boolean][] = [];
   for (const d of blocks) for (let i = 0; i < d.length; i += N) {
     const k = d[i + 6];
-    if (k === rain || k === mango || k === ficus) broad.push([d, i, d[i + 5] * LOOKS[NAMES[k]].wide, !!surveyed.get(d)?.has(i)]);
+    if (k === rain || k === mango || k === ficus || k === banyan) {
+      const r = d[i + 5] * LOOKS[NAMES[k]].wide;
+      cell = Math.max(cell, Math.ceil(2 * ROOM * r));
+      broad.push([d, i, r, !!surveyed.get(d)?.has(i)]);
+    }
   }
   // Then by place, so that the same trees stay whichever tile arrives first.
   broad.sort(([a, i, , real], [b, j, , too]) => +too - +real || b[j + 5] - a[i + 5] || a[i] - b[j] || a[i + 2] - b[j + 2]);
   const crowded = (x: number, z: number, r: number) => {
-    for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) {
+    for (let a = -cell; a <= cell; a += cell) for (let b = -cell; b <= cell; b += cell) {
       const c = crowns.get(key(x + a, z + b));
       if (c) for (let i = 0; i < c.length; i += 3) if ((c[i] - x) ** 2 + (c[i + 1] - z) ** 2 < (ROOM * (r + c[i + 2])) ** 2) return true;
     }
@@ -106,13 +112,14 @@ export function understorey(blocks: Float32Array[]) {
   };
   for (const [d, i, r, real] of broad) {
     const x = d[i], z = d[i + 2], id = key(x, z), list = crowns.get(id);
-    if (!real && crowded(x, z, r)) young(d, i);
-    else if (list) list.push(x, z, r); else crowns.set(id, [x, z, r]);
+    if (!real && crowded(x, z, r)) { young(d, i); continue; }
+    if (list) list.push(x, z, r); else crowns.set(id, [x, z, r]);
+    if (d[i + 6] === banyan) trunks?.set(`${x},${z}`, d[i + 5] * LOOKS.banyan.girth!);
   }
   if (!crowns.size) return;
   const inside = (x: number, z: number, trunk: boolean) => {
     let shade = false;
-    for (let a = -16; a <= 16; a += 16) for (let b = -16; b <= 16; b += 16) {
+    for (let a = -cell; a <= cell; a += cell) for (let b = -cell; b <= cell; b += cell) {
       const c = crowns.get(key(x + a, z + b));
       if (c) for (let i = 0; i < c.length; i += 3) {
         const d = (c[i] - x) ** 2 + (c[i + 1] - z) ** 2;
@@ -156,7 +163,7 @@ export class Flora {
   private frustum = new THREE.Frustum(); private m4 = new THREE.Matrix4(); private ball = new THREE.Sphere();
 
   /** again: the trees have to be sorted anew. */
-  constructor(private region: Region, private again: () => void, private room: (x: number, z: number) => number) {
+  constructor(private region: Region, private again: () => void, private room: (x: number, z: number) => number, private trunks?: Map<string, number>) {
     this.stop = stock((s) => {
       this.s = s;
       this.levels = s.shapes.map((l, k) => l.map((g, j) => new Herd(g, s.skins[k], [70, 420, 1500][j])));
@@ -194,10 +201,10 @@ export class Flora {
       } else {
         // A tree that came late grows (sprout.ts), but is the same tree from the start.
         const known = wide > 6 && a[i + 6] >= 0, part = known ? Math.min(1, (a[i + 3] * FORM[a[i + 4]][0]) / a[i + 7]) : 1;
-        if (!dress(d, this.region, a[i + 4], a[i + 3], x, z, turn, species && known ? species[a[i + 6]] : undefined, known ? a[i + 7] : 0, known ? a[i + 8] / part : 0, a[i + 1], this.room)) continue;
+        if (!dress(d, this.region, a[i + 4], a[i + 3], x, z, turn, species && known ? species[a[i + 6]] : undefined, known ? a[i + 7] : 0, known ? a[i + 8] / part : 0, a[i + 1], this.room, wide > 6 && a[i + 6] === -2)) continue;
         if (part < 0.995) { d.high *= part; d.wide *= part; }
       }
-      const l = LOOKS[NAMES[d.look]], own = !garden && wide > 6 && a[i + 6] >= 0 && a[i + 9] > 0 && l.girth ? a[i + 9] / 2 / Math.sqrt(l.stems!) / (d.wide / l.wide) : 0;
+      const l = LOOKS[NAMES[d.look]], own = !garden && d.look !== banyan && wide > 6 && a[i + 6] >= 0 && a[i + 9] > 0 && l.girth ? a[i + 9] / 2 / Math.sqrt(l.stems!) / (d.wide / l.wide) : 0;
       if (!garden && wide > 6 && a[i + 6] >= 0 && !VAGUE.has(species?.[a[i + 6]] ?? 'palm')) (known ??= new Set()).add(o);
       // Within reason: boughs and roots are made for the trunk of the model.
       const thicker = own ? Math.min(1.7, Math.max(0.6, own / l.girth!)) * l.girth! - l.girth! : 0;
@@ -221,7 +228,7 @@ export class Flora {
   /** Sorts all plants around p anew. trees, yard: blocks of them, the nearest first. wide: how many numbers a tree has there. */
   sort(p: THREE.Vector3, high: boolean, trees: [number, Float32Array][], yard: [number, Float32Array][], reach: number, wide = 6, species?: readonly string[]) {
     // Before the scanned plants are ready too: the simple ones take their shape from here.
-    if (this.region.tropic && this.region.dry <= 0.6 && trees.some(([, a]) => !this.coats.has(a))) understorey(trees.map(([, a]) => this.coat(a, wide, false, species)));
+    if (this.region.tropic && this.region.dry <= 0.6 && trees.some(([, a]) => !this.coats.has(a))) understorey(trees.map(([, a]) => this.coat(a, wide, false, species)), this.trunks);
     if (!this.on) return;
     const { cards, casters } = this, walk = high ? 60 : WALK, m = lit.all, R = LIT.right * 4, U = LIT.up * 4, S = LIT.sun * 4, throwers: number[][] = [[], [], []], from: Float32Array[][] = [[], [], []];
     const pa = p.x * m[R] + p.y * m[R + 1] + p.z * m[R + 2], pb = p.x * m[U] + p.y * m[U + 1] + p.z * m[U + 2], pd = p.x * m[S] + p.y * m[S + 1] + p.z * m[S + 2];
@@ -315,7 +322,7 @@ export class Flora {
       return;
     }
     // At picture scale the finer twigs would close the holes between bunches.
-    if (s.taken < NAMES.length) { s.far.take(r, s.taken, s.shapes[s.taken][s.taken === mango || s.taken === ficus ? 2 : 0]); s.taken++; return; }
+    if (s.taken < NAMES.length) { s.far.take(r, s.taken, s.shapes[s.taken][s.taken === mango || s.taken === ficus || s.taken === banyan ? 2 : 0]); s.taken++; return; }
     if (s.warm) return;
     s.far.done();
     let top: THREE.Object3D = this.group;
